@@ -116,10 +116,12 @@ Keys: `nl_ch01`, `en_ch01`, `pims_L01`.
 
 - `gdrive:batkol-out/state/`: indexes, stage caches (alignment, ASR, emissions, gap passes),
   repaired text, clip banks, lesson data.
-- `gdrive:batkol-out/HP/` (`poc/` until 2026-10-31): audio files only in `lessons/` (lessons and their
-  listening lists), `book1/` and `book2/` (interleaved audiobooks; `book1/hp1_ch01.mp3` is the ch. 1 interleaved v3);
+- `gdrive:batkol-out/HP/` (`poc/` until 2026-10-31): audio files only in `lessons/` (the lessons alone),
+  `book1/` and `book2/` (interleaved audiobooks; `book1/hp1_ch01.mp3` is the ch. 1 interleaved v3);
   sidecar JSON, TSV, reports and READMEs in `meta/`, one folder per lesson or chapter
-  (`scripts/publish.sh` keeps it that way). `archive/` keeps the PoC-era outputs as they were.
+  (`scripts/publish.sh` keeps it that way). `listening/` (since 2026-11-07) holds the listening lists with
+  their clip lists and instructions, and the 0.8× tests in `speed/`. `archive/` keeps the PoC-era outputs
+  and replaced builds (lessons in `archive/lessons/`).
 
 ### Legacy
 

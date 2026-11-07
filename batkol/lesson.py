@@ -534,7 +534,8 @@ def coverage(timeline):
 
 def listen_check(src, timeline, bank, out, name):
     """Every clip of this lesson the index cannot vouch for and no listener has
-    judged yet (needs_ear), twice each; verdicts go to the span bank."""
+    judged yet (needs_ear), twice each; verdicts go to the span bank. Written to
+    out/listening/: listening tests never sit next to the lessons."""
     seen, pieces = set(), []
     for c in timeline:
         cl = c.get("clip")
@@ -557,8 +558,10 @@ def listen_check(src, timeline, bank, out, name):
         for y in (x, g1, x, g2):
             parts.append(y)
             pos += len(y)
-    build.encode_mp3(np.concatenate(parts), out / f"{name}_listen_check.mp3")
-    (out / f"{name}_listen_check.json").write_text(json.dumps(rows, indent=1))
+    lst = out / "listening"
+    lst.mkdir(exist_ok=True)
+    build.encode_mp3(np.concatenate(parts), lst / f"{name}_listen_check.mp3")
+    (lst / f"{name}_listen_check.json").write_text(json.dumps(rows, indent=1))
     for _, p, _ in pieces:
         bank.list_for(p["id"], name)
     return len(pieces)

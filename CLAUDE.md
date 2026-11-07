@@ -38,11 +38,17 @@ Linux or WSL2 (x86_64), CPU only, 16 GB RAM. Setup and verification: `docs/setup
 | Inputs: audiobooks, EPUBs, Pimsleur | `gdrive:batkol/` (read-only); paths in `batkol/sources_local.py` (git-ignored; template `sources_local.example.py`) | never |
 | State: indexes, stage caches, clip bank, repaired text | `~/work`, backed up to `gdrive:batkol-out/state/` | never |
 | Audio for listening (audio files only) | `gdrive:batkol-out/HP/{lessons,book1,book2}/`, `gdrive:batkol-out/50l/lessons/` | never |
+| Listening tests, with their clip lists and instructions | `gdrive:batkol-out/HP/listening/` (a subfolder per experiment) | never |
 | Their metadata: sidecar JSON, TSV, reports, READMEs | `gdrive:batkol-out/HP/meta/` and `50l/meta/`, one folder per lesson or chapter | never |
 
 - **No book text, audio or transcripts in git.** Write to Drive only inside `gdrive:batkol-out/`.
 - Put outputs on Drive with `bash scripts/publish.sh AUDIO_DIR META_DIR FILE...`: audio files go to
   AUDIO_DIR, every other file to META_DIR, so the audio folders never hold anything else.
+- **Lesson folders hold only the lessons** (the Pimsleur-style drills). Replaced versions go to
+  `HP/archive/lessons/`.
+- **Listening tests go in a `listening/` folder**, never next to lessons or chapters. Builds write them to
+  `<out>/listening/`, standalone tests to `~/work/listening/<test>/`. On Drive each sits in `HP/listening/`
+  with its clip list; its instructions go in `HP/listening/README.md`.
 - After any costly step (audio pass, model pass, lesson build, verdicts), run `bash scripts/backup_state.sh`.
   It saves every costly byproduct to `gdrive:batkol-out/state/`. The local disk is the only live copy,
   so this is the off-site backup. Never recompute what is already in `~/work`.
@@ -94,6 +100,7 @@ uv run python -m batkol.lesson view 7 12                                # pause 
 uv run python -m batkol.lesson batkol/lessons/lesson03.json ~/work/lesson03  # build a lesson (records learner state)
 uv run python -m batkol.lesson batkol/lessons/lesson05.json ~/work/lesson05_v2 --items 5 --no-record  # rebuild, state untouched
 bash scripts/publish.sh HP/lessons HP/meta/lessons/lesson03 ~/work/lesson03/*  # after writing its README.md there
+bash scripts/publish.sh HP/listening HP/listening ~/work/lesson03/listening/*  # its listening list
 # Long items (> 12 words / 4.5 s speech) need "parts" in the spec: book ranges cut where ok_cut allows,
 # each with "en_book" (audiobook cue) and/or "gloss" (Piper). Report field "uncovered" must stay empty.
 uv run python -m batkol.validate_index all                             # index vs re-transcription history
