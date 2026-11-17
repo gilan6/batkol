@@ -29,7 +29,7 @@ from pathlib import Path
 
 from rapidfuzz import fuzz
 
-from . import sources
+from . import snap, sources
 from .align import spoken_tokens
 from .chapter import chapter_paras
 from .index import FUZZY
@@ -52,10 +52,23 @@ def book(text_path, lang):
     return [(s["id"], t) for s in sents for t in spoken_tokens(s["text"], lang)]
 
 
-def compare(btoks, stoks):
+COUNT = dict(eq="ok", snap="fuzzy", gate="fuzzy", sub="differs", ins="added", **{"del": "unheard"})
+
+
+def compare(btoks, stoks, lang=None, scores=None):
+    """With lang and BATKOL_SNAP=1, heard tokens are snapped to the book first (`batkol.snap`); scores are
+    forced-alignment scores of the book tokens, for snap's gate."""
     b, s = [t for _, t in btoks], [t[0] for t in stoks]
-    ops = difflib.SequenceMatcher(None, b, s, autojunk=False).get_opcodes()
     n = dict(ok=0, fuzzy=0, differs=0, unheard=0, added=0)
+    if lang and snap.enabled():
+        items = snap.align(b, s, lang, scores)
+        for lab, i1, i2, j1, j2 in items:
+            n[COUNT[lab]] += (j2 - j1) if lab == "ins" else (i2 - i1)
+        runs = snap.runs(items, RUN)
+        eqs = [it for it in items if it[0] == "eq"]
+        intro, outro = (eqs[0][3], len(s) - eqs[-1][4]) if eqs else (len(s), 0)
+        return _summary(btoks, stoks, b, s, n, runs, intro, outro)
+    ops = difflib.SequenceMatcher(None, b, s, autojunk=False).get_opcodes()
     for op, i1, i2, j1, j2 in ops:
         if op == "equal":
             n["ok"] += i2 - i1
@@ -85,6 +98,12 @@ def compare(btoks, stoks):
         cur.update(i2=i2, j2=j2, nb=cur["nb"] + i2 - i1, ns=cur["ns"] + j2 - j1, kinds=cur["kinds"] | {op})
     if cur:
         runs.append(cur)
+    intro = ops[first][3] if eq else len(s)
+    outro = len(s) - ops[last][4] if eq else 0
+    return _summary(btoks, stoks, b, s, n, runs, intro, outro)
+
+
+def _summary(btoks, stoks, b, s, n, runs, intro, outro):
     long_runs = []
     for r in runs:
         if max(r["nb"], r["ns"]) < RUN:
@@ -96,8 +115,6 @@ def compare(btoks, stoks):
                               book_n=r["nb"], spoken_n=r["ns"],
                               kind="delete" if kinds == {"delete"} else "insert" if kinds == {"insert"} else "replace",
                               book=" ".join(b[r["i1"]:r["i2"]]), spoken=" ".join(s[r["j1"]:r["j2"]])))
-    intro = ops[first][3] if eq else len(s)
-    outro = len(s) - ops[last][4] if eq else 0
     nb = max(1, len(b))
     return dict(book_tokens=len(b), spoken_tokens=len(s), **n,
                 ok_share=round(n["ok"] / nb, 4), match=round((n["ok"] + n["fuzzy"]) / nb, 4),
@@ -134,10 +151,12 @@ def main(chapter, lang):
         except SystemExit as err:
             print(f"[edition] {name}: {err}")
     tmp = run / f"edition_{lang}.tmp.txt"
+    al = run / "nl_align.json"  # NL book alignment, once analyze has run: snap's gate (BATKOL_SNAP=1)
+    scores = [w["score"] for w in json.loads(al.read_text())] if lang == "nl" and al.exists() else None
     res = {}
     for name, (paras, origin) in cands.items():
         tmp.write_text("\n".join(paras) + "\n")
-        res[name] = compare(book(tmp, lang), stoks)
+        res[name] = compare(book(tmp, lang), stoks, lang, scores)
         res[name][0]["origin"] = origin
         print(f"[edition] {name}: " + ", ".join(f"{k} {v}" for k, v in res[name][0].items() if k != "origin"))
     tmp.unlink(missing_ok=True)

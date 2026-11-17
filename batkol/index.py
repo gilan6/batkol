@@ -31,7 +31,7 @@ import numpy as np
 import torch
 from rapidfuzz import fuzz
 
-from . import align, cuts, progress, sources
+from . import align, cuts, progress, snap, sources
 from .audio import SR, cached
 from .sentences import chapter_sentences
 
@@ -106,12 +106,24 @@ def unindexed(words, db, min_len=0.3):
     return out
 
 
-def diff_to_book(book, spoken):
-    """difflib between book tokens and spoken tokens.
-    Returns per spoken token (book_index or None, status), and omitted book indices."""
-    sm = difflib.SequenceMatcher(None, book, spoken, autojunk=False)
+def diff_to_book(book, spoken, lang="en", scores=None):
+    """difflib between book tokens and spoken tokens (BATKOL_SNAP=1: `batkol.snap`, scores = book tokens'
+    alignment scores for its gate). Returns per spoken token (book_index or None, status), and omitted
+    book indices."""
     rel = [(None, "added")] * len(spoken)
     hit = [False] * len(book)
+    if snap.enabled():
+        for lab, i1, i2, j1, j2 in snap.align(book, spoken, lang, scores):
+            if lab == "eq":
+                for k in range(i2 - i1):
+                    rel[j1 + k] = (i1 + k, "ok")
+            elif lab in ("snap", "gate", "sub"):
+                for k in range(j1, j2):
+                    rel[k] = (i1 + min(k - j1, i2 - i1 - 1), "differs" if lab == "sub" else "fuzzy")
+            if lab != "del" and lab != "ins":
+                hit[i1:i2] = [True] * (i2 - i1)
+        return rel, [i for i, h in enumerate(hit) if not h]
+    sm = difflib.SequenceMatcher(None, book, spoken, autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == "equal":
             for k in range(i2 - i1):
@@ -213,32 +225,51 @@ def build_nl(run_dir, text_path, src_key, src_audio, drive_path):
     if asr_path.exists():
         recs = [json.loads(l) for l in asr_path.read_text().splitlines()]
         hyp = [(t, w) for r in recs for w in r["words"] for t in align.spoken_tokens(w["w"], "nl")]
-        sm = difflib.SequenceMatcher(None, [b[1] for b in book], [h[0] for h in hyp], autojunk=False)
         heard = [False] * len(book)
         em = torch.from_numpy(np.load(run_dir / "nl_emission.npy"))
         sec = align.FRAME / SR
-        for op, i1, i2, j1, j2 in sm.get_opcodes():
-            if op == "equal":
-                for k in range(i2 - i1):
-                    heard[i1 + k] = True
-            elif op == "replace":
-                for k in range(i2 - i1):
-                    hj = j1 + k * (j2 - j1) // (i2 - i1)
-                    words[i1 + k]["status"] = "fuzzy" if fuzz.ratio(book[i1 + k][1], hyp[hj][0]) >= FUZZY else "differs"
-                    words[i1 + k]["heard"] = hyp[hj][0]
-                    heard[i1 + k] = True
-            elif op == "insert" and 0 < i1 < len(book):
-                # spoken words between book words i1-1 and i1: place them if a real gap with sound is there
-                a, b = words[i1 - 1]["e"], words[i1]["s"]
-                toks = [h[0] for h in hyp[j1:j2]]
-                if b - a < 0.15 or len(toks) > 6:
+
+        def place(i1, toks):
+            """spoken words between book words i1-1 and i1: place them if a real gap with sound is there"""
+            if not 0 < i1 < len(book):
+                return
+            a, b = words[i1 - 1]["e"], words[i1]["s"]
+            if b - a < 0.15 or len(toks) > 6:
+                return
+            f0, f1 = int((a - 0.02) / sec), int((b + 0.02) / sec) + 1
+            res = align.align_words(em[f0:f1], [list(t) for t in toks], t0=f0 * sec)
+            for t, (s, e, sc) in zip(toks, res):
+                if sc >= 0.3:
+                    added.append(dict(tok=t, s=round(s, 3), e=round(e, 3), score=round(sc, 3),
+                                      sent=words[i1]["sent"], book_i=None, status="added"))
+
+        if snap.enabled():
+            for lab, i1, i2, j1, j2 in snap.align([b[1] for b in book], [h[0] for h in hyp], "nl",
+                                                  scores=[w["score"] for w in words]):
+                if lab == "ins":
+                    place(i1, [h[0] for h in hyp[j1:j2]])
                     continue
-                f0, f1 = int((a - 0.02) / sec), int((b + 0.02) / sec) + 1
-                res = align.align_words(em[f0:f1], [list(t) for t in toks], t0=f0 * sec)
-                for t, (s, e, sc) in zip(toks, res):
-                    if sc >= 0.3:
-                        added.append(dict(tok=t, s=round(s, 3), e=round(e, 3), score=round(sc, 3),
-                                          sent=words[i1]["sent"], book_i=None, status="added"))
+                for k in range(i1, i2):
+                    heard[k] = heard[k] or lab != "del"
+                    if lab in ("snap", "gate", "sub"):
+                        words[k]["status"] = "differs" if lab == "sub" else "fuzzy"
+                        words[k]["heard"] = " ".join(h[0] for h in hyp[j1:j2])
+                    if lab in ("snap", "gate"):
+                        words[k]["match"] = lab
+        else:
+            sm = difflib.SequenceMatcher(None, [b[1] for b in book], [h[0] for h in hyp], autojunk=False)
+            for op, i1, i2, j1, j2 in sm.get_opcodes():
+                if op == "equal":
+                    for k in range(i2 - i1):
+                        heard[i1 + k] = True
+                elif op == "replace":
+                    for k in range(i2 - i1):
+                        hj = j1 + k * (j2 - j1) // (i2 - i1)
+                        words[i1 + k]["status"] = "fuzzy" if fuzz.ratio(book[i1 + k][1], hyp[hj][0]) >= FUZZY else "differs"
+                        words[i1 + k]["heard"] = hyp[hj][0]
+                        heard[i1 + k] = True
+                elif op == "insert":
+                    place(i1, [h[0] for h in hyp[j1:j2]])
         for i, h in enumerate(heard):
             if not h:
                 words[i]["status"] = "unheard"
@@ -267,7 +298,11 @@ def build_en(run_dir, text_path, src_key, src_audio, drive_path):
                   + json.loads((run_dir / "en_gapfill.json").read_text()), key=lambda t: t["s"])
     book = book_tokens(text_path, "en")
     sent = json.loads((run_dir / "en_match2.json").read_text())["sent"]
-    rel, omitted = diff_to_book([b[1] for b in book], [t["tok"] for t in toks])
+    scores = None
+    if snap.enabled():  # the book text aligned to the cast, for snap's gate (~1 s)
+        em = torch.from_numpy(np.load(run_dir / "en_emission.npy"))
+        scores = [sc for _, _, sc in align.align_long(em, [b[1] for b in book])]
+    rel, omitted = diff_to_book([b[1] for b in book], [t["tok"] for t in toks], "en", scores)
     words, dropped = [], []
     for t, (bi, st), s in zip(toks, rel, sent):
         if t.get("gap") and st not in ("ok", "fuzzy"):

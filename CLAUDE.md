@@ -92,6 +92,8 @@ uv run python -m batkol.analyze b2ch02 nl               # emissions + alignment 
 uv run python -m batkol.interleaved b2ch02              # leveled MP3/TSV/report from the indexes (~5 min, no ASR)
 # Per unit: NL at 0.8x (pitch kept), 1 s, EN, 1 s, NL, 1 s. --speeds 1,1,1 plays all three at normal speed
 # (first NL, EN, second NL; each 0.5-2; docs/interleaved_speed.md).
+# Opt-in (docs/asr.md): BATKOL_SNAP=1 snaps misheard words to the book (edition, index); BATKOL_ASR=parakeet
+# transcribes with Parakeet through whisper.cpp's parakeet-cli (BATKOL_PARAKEET_CLI, BATKOL_PARAKEET_MODEL), ~5x faster.
 bash scripts/publish.sh HP/book2 HP/meta/book2/b2ch02 ~/work/b2ch02/interleaved/*.{mp3,tsv,md} ~/work/b2ch02/edition_*.md
 uv run python -m batkol.index nl_ch01 en_ch01 pims_L01                 # (re)build indexes from caches (seconds)
 uv run python -m batkol.lesson view 7 12                                # pause chunks + book ranges for item selection
