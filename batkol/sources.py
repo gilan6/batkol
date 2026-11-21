@@ -6,12 +6,13 @@ A Drive path given as (folder, rclone glob; a leading ** reaches any depth) is
 resolved once by `fetch` (rclone, case-insensitive): audio must match exactly
 one file; an EPUB glob may match several editions, all kept as candidates for
 `batkol.edition`. The resolved paths are recorded in
-~/work/<chapter>/sources.json, which downstream reads.
+~/work/<chapter>/sources.json, which downstream reads; a new chapter's flow (`flow`) in flow.json.
 
   python -m batkol.sources fetch b2ch01   # resolve + download inputs
   python -m batkol.sources show b2ch01
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -24,9 +25,29 @@ AUDIO_EXT = "{opus,mp3,m4a,m4b,ogg,flac,aac}"
 # The chapter registry names your own files, so it lives in batkol/sources_local.py (git-ignored).
 # Start from batkol/sources_local.example.py, which documents the fields.
 try:
-    from .sources_local import CHAPTERS, PIMS_L01
+    from . import sources_local as _local
 except ImportError:
-    CHAPTERS, PIMS_L01 = {}, None
+    _local = None
+CHAPTERS = getattr(_local, "CHAPTERS", {})
+PIMS_L01 = getattr(_local, "PIMS_L01", None)
+PARAKEET_CLI = getattr(_local, "PARAKEET_CLI", None)  # optional (docs/asr.md); BATKOL_PARAKEET_* win
+PARAKEET_MODEL = getattr(_local, "PARAKEET_MODEL", None)
+
+# How a chapter is transcribed (batkol.asr) and matched to the book (batkol.snap). `fetch` writes FLOW
+# to a new chapter's flow.json. A chapter without one (fetched before 2026-11-18, its transcripts cached
+# from whisper) keeps LEGACY: no snap, so its rebuilds stay as they were. BATKOL_ASR, BATKOL_SNAP override.
+FLOW = dict(asr="parakeet", snap=True)
+LEGACY = dict(asr="parakeet", snap=False)
+
+
+def flow(chapter):
+    p = WORK / chapter / "flow.json"
+    f = {**LEGACY, **json.loads(p.read_text())} if p.exists() else dict(LEGACY)
+    if os.environ.get("BATKOL_ASR"):
+        f["asr"] = os.environ["BATKOL_ASR"]
+    if "BATKOL_SNAP" in os.environ:
+        f["snap"] = os.environ["BATKOL_SNAP"] not in ("", "0")
+    return f
 
 
 def number(chapter):
@@ -105,9 +126,12 @@ def cut_chapter(drive, title, local, pad=0.5):
 
 def fetch(chapter):
     res = resolve(chapter)
-    (WORK / chapter).mkdir(parents=True, exist_ok=True)
+    run = WORK / chapter
+    run.mkdir(parents=True, exist_ok=True)
     (WORK / "in").mkdir(parents=True, exist_ok=True)
-    (WORK / chapter / "sources.json").write_text(json.dumps(res, ensure_ascii=False, indent=1))
+    if not (run / "sources.json").exists() and not (run / "flow.json").exists():  # a new chapter
+        (run / "flow.json").write_text(json.dumps(FLOW) + "\n")
+    (run / "sources.json").write_text(json.dumps(res, ensure_ascii=False, indent=1))
     for lang, s in res.items():
         for drive, local in [(s["drive"], s["local"])] + [(e["drive"], e["local"]) for e in s["epubs"].values()]:
             if Path(local).exists():
@@ -126,3 +150,4 @@ if __name__ == "__main__":
         fetch(chapter)
     else:
         print(json.dumps(load(chapter), ensure_ascii=False, indent=1))
+        print("flow:", flow(chapter))

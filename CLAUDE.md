@@ -17,7 +17,8 @@ Private notes, where present: @private/CLAUDE.md
 
 ## Where it runs
 
-Linux or WSL2 (x86_64), CPU only, 16 GB RAM. Setup and verification: `docs/setup.md`.
+Linux or WSL2 (x86_64), 16 GB RAM: torch on the CPU; ASR is Parakeet (whisper.cpp's `parakeet-cli`; a Windows
+build uses the GPU from WSL2, `docs/asr.md`). Setup and verification: `docs/setup.md`.
 - The repo and `~/work` live in the Linux filesystem, never under `/mnt` (slow).
 - `~/work` persists between sessions. Seed it once from Drive:
   ```bash
@@ -58,7 +59,7 @@ Linux or WSL2 (x86_64), CPU only, 16 GB RAM. Setup and verification: `docs/setup
 See `docs/flow_v2.md` for the reasons, with data, and the status.
 
 1. **Index** (`batkol/index.py`), once per audio file:
-   - whisper transcript plus CTC (MMS_FA) alignment;
+   - ASR transcript (Parakeet; chapters before 2026-11-18 keep their whisper transcripts) plus CTC (MMS_FA) alignment;
    - diff against the book;
    - energy pause map → `~/work/index/<key>.json`.
 
@@ -84,16 +85,17 @@ See `docs/flow_v2.md` for the reasons, with data, and the status.
 # BATKOL_THREADS = physical cores (default 4); append each run to ~/work/logs/<chapter>.log (live bars: tail -f).
 uv run python -m batkol.sources fetch b2ch02            # resolve Drive paths, download audio + EPUBs
 uv run python -m batkol.analyze b2ch02 nl --slice 60    # time a slice first (working rule)
-uv run python -m batkol.analyze b2ch02 nl --stop-after asr   # whisper (~0.7x the audio length on 6 cores)
+uv run python -m batkol.analyze b2ch02 nl --stop-after asr   # Parakeet ASR (~0.1x the audio length on the iGPU)
 uv run python -m batkol.edition b2ch02 nl               # audiobook vs EPUB(s): picks the text, decides book|reconcile|stop
 uv run python -m batkol.analyze b2ch02 nl               # emissions + alignment + gap pass + index (same for en)
-# Longer chapters, so no run passes 25 min: --asr-minutes 15 (rerun until whisper is done), then
+# Longer chapters, so no run passes 25 min: --asr-minutes 15 (rerun until ASR is done), then
 # --stop-after emissions, then the plain run (alignment, gap pass, index).
 uv run python -m batkol.interleaved b2ch02              # leveled MP3/TSV/report from the indexes (~5 min, no ASR)
 # Per unit: NL at 0.8x (pitch kept), 1 s, EN, 1 s, NL, 1 s. --speeds 1,1,1 plays all three at normal speed
 # (first NL, EN, second NL; each 0.5-2; docs/interleaved_speed.md).
-# Opt-in (docs/asr.md): BATKOL_SNAP=1 snaps misheard words to the book (edition, index); BATKOL_ASR=parakeet
-# transcribes with Parakeet through whisper.cpp's parakeet-cli (BATKOL_PARAKEET_CLI, BATKOL_PARAKEET_MODEL), ~5x faster.
+# Every ASR run (chapters, Pimsleur, QA) uses Parakeet: whisper.cpp's parakeet-cli, PARAKEET_CLI and PARAKEET_MODEL
+# in sources_local.py (BATKOL_ASR=whisper falls back). New chapters (fetch writes ~/work/<chapter>/flow.json) also
+# snap misheard words to the book (edition, index); older ones keep their whisper transcripts, unsnapped (docs/asr.md).
 bash scripts/publish.sh HP/book2 HP/meta/book2/b2ch02 ~/work/b2ch02/interleaved/*.{mp3,tsv,md} ~/work/b2ch02/edition_*.md
 uv run python -m batkol.index nl_ch01 en_ch01 pims_L01                 # (re)build indexes from caches (seconds)
 uv run python -m batkol.lesson view 7 12                                # pause chunks + book ranges for item selection

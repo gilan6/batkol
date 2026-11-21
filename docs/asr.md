@@ -2,22 +2,24 @@
 
 No book text in this file. Numbers are observed unless marked *(assumed)*.
 
-Two opt-in switches; without them every build is as before (checked: same indexes and edition runs).
+Every ASR run uses Parakeet since 2026-11-21 (chapters, Pimsleur lessons, lesson QA), after a listening check
+of ch. 5 (all cuts good). New chapters also snap (since 2026-11-18): `batkol.sources fetch` writes
+`~/work/<chapter>/flow.json` (`{"asr": "parakeet", "snap": true}`). A chapter without one keeps its cached
+whisper transcripts, unsnapped, so its rebuilds don't change (checked on ch. 5: same indexes and edition runs).
+`BATKOL_ASR=whisper|parakeet` and `BATKOL_SNAP=0|1` override; `python -m batkol.sources show <chapter>` prints
+the flow.
 
-- `BATKOL_SNAP=1` (`batkol/snap.py`): where the transcript and the book differ, book and heard tokens are
+- Snap (`batkol/snap.py`): where the transcript and the book differ, book and heard tokens are
   paired 1:1 up to 3:1 or 1:3 (compounds written split or joined) and snapped when their spelling or a rough
   phonetic key is close (`fuzz.ratio` ≥ 70). A leftover substitution or omission whose book word aligns with a
   CTC score ≥ 0.5 counts as misheard, not as a deviation. `batkol.edition` (stats, runs) and `batkol.index`
-  (statuses, added words, EN omissions) use it. NL gets the scores from `nl_align.json` (rerun `edition`
-  after `analyze` to use them); EN aligns the book text to `en_emission.npy` (~1 s).
-- `BATKOL_ASR=parakeet` (`batkol/asr.py`): NVIDIA Parakeet TDT 0.6B v3 through whisper.cpp's `parakeet-cli`
-  (`BATKOL_PARAKEET_CLI`, `BATKOL_PARAKEET_MODEL`). A Windows `.exe` works from WSL2 and uses the GPU through
-  Vulkan: MSYS2 package `mingw-w64-ucrt-x86_64-whisper.cpp`, model `ggml-parakeet-tdt-0.6b-v3-q8_0.bin`
+  (statuses, added words, EN omissions) use it. NL gets the scores from `nl_align.json` (`analyze nl` reruns
+  the edition check after the alignment); EN aligns the book text to `en_emission.npy` (~1 s).
+- Parakeet (`batkol/asr.py`): NVIDIA Parakeet TDT 0.6B v3 through whisper.cpp's `parakeet-cli`, located by
+  `PARAKEET_CLI` and `PARAKEET_MODEL` in `batkol/sources_local.py` (or `BATKOL_PARAKEET_CLI`,
+  `BATKOL_PARAKEET_MODEL`). A Windows `.exe` works from WSL2 and uses the GPU through Vulkan: MSYS2 package
+  `mingw-w64-ucrt-x86_64-whisper.cpp`, model `ggml-parakeet-tdt-0.6b-v3-q8_0.bin`
   (huggingface.co/ggml-org/parakeet-GGUF). The language is detected.
-
-```bash
-BATKOL_SNAP=1 BATKOL_ASR=parakeet BATKOL_PARAKEET_CLI=... BATKOL_PARAKEET_MODEL=... uv run python -m batkol.analyze b2ch05 nl --stop-after asr
-```
 
 ## HP2 ch. 5 (6-core laptop CPU, integrated GPU)
 
@@ -49,5 +51,5 @@ The chapter rebuilt three ways from the same emissions and NL alignment:
 
 ## Not covered
 
-- Listening. Other chapters. Aligning the snapped book words instead of Parakeet's EN words (could avoid the
-  extra EN merges). Parakeet's f16 model.
+- Other chapters. Aligning the snapped book words instead of Parakeet's EN words (could avoid the extra EN
+  merges). Parakeet's f16 model. Faster steps: `docs/speed.md`.

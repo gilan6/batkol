@@ -107,7 +107,7 @@ def unindexed(words, db, min_len=0.3):
 
 
 def diff_to_book(book, spoken, lang="en", scores=None):
-    """difflib between book tokens and spoken tokens (BATKOL_SNAP=1: `batkol.snap`, scores = book tokens'
+    """difflib between book tokens and spoken tokens (snap on: `batkol.snap`, scores = book tokens'
     alignment scores for its gate). Returns per spoken token (book_index or None, status), and omitted
     book indices."""
     rel = [(None, "added")] * len(spoken)
@@ -138,14 +138,15 @@ def diff_to_book(book, spoken, lang="en", scores=None):
 
 
 def gapfill(lang, words, bounds, x, em, cache_path, min_gap=0.4, min_speech=0.08, min_score=0.5, max_tokens=4,
-            window_s=28.0, sep_s=1.0):
+            window_s=28.0, sep_s=1.0, group=12):
     """Part of the single pass: re-transcribe gaps between aligned words that
-    still hold speech energy (long-form whisper drops short words such as
+    still hold speech energy (long-form ASR drops short words such as
     "Nee," "Ja," "Shoo!"). Gaps are packed into ~28 s windows separated by
-    1 s of silence, because whisper costs the same per 30 s window however
-    little audio it holds; words map back to their gap by time. Cached per
-    gap (resumable). Only short, confidently aligned results become words,
-    which filters hallucinations on breaths and noise."""
+    1 s of silence (whisper costs the same per 30 s window however little
+    audio it holds); words map back to their gap by time. `group` windows go
+    to the ASR in one call (Parakeet loads its model once per call). Cached
+    per gap (resumable per group). Only short, confidently aligned results
+    become words, which filters hallucinations on breaths and noise."""
     from . import asr
     from .align import spoken_tokens as st
     done = {}
@@ -166,37 +167,41 @@ def gapfill(lang, words, bounds, x, em, cache_path, min_gap=0.4, min_speech=0.08
     if cur:
         batches.append(cur)
     sec = align.FRAME / SR
-    pb = progress.bar(f"gapfill {lang}", sum(z - a + sep_s for b in batches for a, z in b), disable=not batches)
+    wins = []  # (batch, offsets of its gaps, audio, length)
+    for batch in batches:
+        parts, offsets, t = [], [], 0.0
+        for a, z in batch:
+            seg = np.asarray(x[int(a * SR):int(z * SR)], dtype=np.float32)
+            offsets.append((t, t + len(seg) / SR))
+            parts += [seg, np.zeros(int(sep_s * SR), np.float32)]
+            t += len(seg) / SR + sep_s
+        wins.append((batch, offsets, np.concatenate(parts), t))
+    pb = progress.bar(f"gapfill {lang}", sum(w[3] for w in wins), disable=not wins)
     with open(cache_path, "a") as f:
-        for bi, batch in enumerate(batches):
-            parts, offsets, t = [], [], 0.0
-            for a, z in batch:
-                seg = np.asarray(x[int(a * SR):int(z * SR)], dtype=np.float32)
-                offsets.append((t, t + len(seg) / SR))
-                parts += [seg, np.zeros(int(sep_s * SR), np.float32)]
-                t += len(seg) / SR + sep_s
-            base = pb.n
-            pb.set_description(f"gapfill {lang} window {bi + 1}/{len(batches)}", refresh=False)
-            hyp = asr.transcribe(np.concatenate(parts), lang, on_segment=lambda e: progress.to(pb, base + e))
-            per = [[] for _ in batch]
-            for w in hyp:
-                m = (w["s"] + w["e"]) / 2
-                for i, (o0, o1) in enumerate(offsets):
-                    if o0 - 0.05 <= m <= o1 + 0.05:
-                        per[i].append(w)
-                        break
-            for (a, z), ws in zip(batch, per):
-                toks = [tk for w in ws for tk in st(w["w"], lang)]
-                res = []
-                if toks and len(toks) <= max_tokens:
-                    f0, f1 = int((a - 0.02) / sec), int((z + 0.02) / sec) + 1
-                    al = align.align_words(em[f0:f1], [list(tk) for tk in toks], t0=f0 * sec)
-                    res = [dict(tok=tk, s=round(s, 3), e=round(e, 3), score=round(sc, 3))
-                           for tk, (s, e, sc) in zip(toks, al)]
-                f.write(json.dumps(dict(gap=[a, z], toks=res, raw=" ".join(w["w"] for w in ws)), ensure_ascii=False) + "\n")
-                done[f"{a:.3f}-{z:.3f}"] = res
+        for first in range(0, len(wins), group):  # one ASR call per group: Parakeet loads its model once per call
+            grp = wins[first:first + group]
+            pb.set_description(f"gapfill {lang} windows {first + 1}-{first + len(grp)}/{len(wins)}", refresh=False)
+            for (batch, offsets, _, t), hyp in zip(grp, asr.transcribe_many([w[2] for w in grp], lang)):
+                per = [[] for _ in batch]
+                for w in hyp:
+                    m = (w["s"] + w["e"]) / 2
+                    for i, (o0, o1) in enumerate(offsets):
+                        if o0 - 0.05 <= m <= o1 + 0.05:
+                            per[i].append(w)
+                            break
+                for (a, z), ws in zip(batch, per):
+                    toks = [tk for w in ws for tk in st(w["w"], lang)]
+                    res = []
+                    if toks and len(toks) <= max_tokens:
+                        f0, f1 = int((a - 0.02) / sec), int((z + 0.02) / sec) + 1
+                        al = align.align_words(em[f0:f1], [list(tk) for tk in toks], t0=f0 * sec)
+                        res = [dict(tok=tk, s=round(s, 3), e=round(e, 3), score=round(sc, 3))
+                               for tk, (s, e, sc) in zip(toks, al)]
+                    f.write(json.dumps(dict(gap=[a, z], toks=res, raw=" ".join(w["w"] for w in ws)),
+                                       ensure_ascii=False) + "\n")
+                    done[f"{a:.3f}-{z:.3f}"] = res
+                progress.to(pb, pb.n + t)
             f.flush()
-            progress.to(pb, base + t)
     pb.close()
     kept = [tk for res in done.values() for tk in res if tk["score"] >= min_score]
     print(f"  gapfill {lang}: {len(todo)} gaps transcribed now in {len(batches)} windows, {len(done)} cached, "
@@ -390,6 +395,9 @@ def build(key):
         return build_plain(WORK / s["run"], key, WORK / s["audio"], s["drive"])
     lang, chapter = key.split("_", 1)
     s = sources.load(chapter)[lang]
+    from . import asr
+    f = sources.flow(chapter)
+    asr.BACKEND, snap.ON = f["asr"], f["snap"]  # the gap pass (cache misses) and snap follow the chapter
     fn = build_nl if lang == "nl" else build_en
     return fn(WORK / chapter, Path(s["text"]), key, Path(s["local"]), s["drive"])
 

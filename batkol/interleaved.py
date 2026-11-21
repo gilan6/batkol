@@ -38,7 +38,7 @@ from .sentences import chapter_sentences
 
 WORK = Path.home() / "work"
 MAX_NL_S = 45.0
-RUN_PAD = 0.5  # s around an edition run (whisper vs CTC timing)
+RUN_PAD = 0.5  # s around an edition run (ASR vs CTC timing)
 SPEEDS = (0.8, 1.0, 1.0)  # first NL play, EN play, second NL play (docs/interleaved_speed.md)
 TSV_COLS = ["idx", "nl_text", "en_text", "nl_file", "nl_start", "nl_end", "en_file", "en_start", "en_end",
             "out_start", "out_en", "out_nl2", "nl_ids", "en_ids", "sim", "en_coverage", "flags", "risk", "merged"]

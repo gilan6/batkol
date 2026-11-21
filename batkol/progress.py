@@ -1,4 +1,4 @@
-"""Live progress of a long pass (whisper, emissions, gap pass) in seconds of audio, with ETA.
+"""Live progress of a long pass (ASR, emissions, gap pass) in seconds of audio, with ETA.
 
 The bar goes to stderr. Run a pass with its output in a log the user can watch:
   uv run python -m batkol.analyze b2ch02 nl > ~/work/logs/b2ch02_nl.log 2>&1   # tail -f it

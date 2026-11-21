@@ -1,4 +1,4 @@
-"""Does the audiobook follow the text? Whisper transcript vs each candidate text.
+"""Does the audiobook follow the text? The ASR transcript vs each candidate text.
 
   python -m batkol.edition <chapter> nl|en
 
@@ -56,7 +56,7 @@ COUNT = dict(eq="ok", snap="fuzzy", gate="fuzzy", sub="differs", ins="added", **
 
 
 def compare(btoks, stoks, lang=None, scores=None):
-    """With lang and BATKOL_SNAP=1, heard tokens are snapped to the book first (`batkol.snap`); scores are
+    """With lang and snap on, heard tokens are snapped to the book first (`batkol.snap`); scores are
     forced-alignment scores of the book tokens, for snap's gate."""
     b, s = [t for _, t in btoks], [t[0] for t in stoks]
     n = dict(ok=0, fuzzy=0, differs=0, unheard=0, added=0)
@@ -139,6 +139,7 @@ def mmss(t):
 
 def main(chapter, lang):
     src = sources.load(chapter)[lang]
+    snap.ON = sources.flow(chapter)["snap"]
     run = WORK / chapter
     stoks = spoken(run / f"{lang}_asr.jsonl", lang)
     text = Path(src["text"])
@@ -151,7 +152,7 @@ def main(chapter, lang):
         except SystemExit as err:
             print(f"[edition] {name}: {err}")
     tmp = run / f"edition_{lang}.tmp.txt"
-    al = run / "nl_align.json"  # NL book alignment, once analyze has run: snap's gate (BATKOL_SNAP=1)
+    al = run / "nl_align.json"  # NL book alignment, once analyze has run: snap's gate
     scores = [w["score"] for w in json.loads(al.read_text())] if lang == "nl" and al.exists() else None
     res = {}
     for name, (paras, origin) in cands.items():

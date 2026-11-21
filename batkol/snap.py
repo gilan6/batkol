@@ -1,4 +1,5 @@
-"""Snap heard tokens to the book: opt-in with BATKOL_SNAP=1 (`batkol.edition`, `batkol.index`).
+"""Snap heard tokens to the book (`batkol.edition`, `batkol.index`): on where the chapter's flow says so
+(`batkol.sources.flow`: new chapters), or with BATKOL_SNAP=1.
 
 Inside each block where difflib finds the transcript and the book differ (equal stretches of up to JOIN
 tokens inside are absorbed), a small DP pairs book and heard tokens 1:1 up to 3:1 or 1:3, so a compound
@@ -22,10 +23,11 @@ MAX_CELLS = 250_000
 MOVES = ((1, 1), (1, 2), (2, 1), (1, 3), (3, 1))
 OK = ("eq", "snap", "gate")
 KIND = dict(sub="replace", ins="insert", **{"del": "delete"})  # difflib's names, as in edition runs
+ON = os.environ.get("BATKOL_SNAP", "") not in ("", "0")  # set per chapter from batkol.sources.flow
 
 
 def enabled():
-    return os.environ.get("BATKOL_SNAP", "") not in ("", "0")
+    return ON
 
 
 def key(w, lang):

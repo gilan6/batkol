@@ -30,6 +30,8 @@ very slow), and run Claude Code inside WSL. WSL gets half the host's RAM unless 
    (privacy hooks, see `CLAUDE.md`). torch and torchaudio come from the PyTorch CPU index
    (`pyproject.toml`), so no CUDA or triton wheels are installed.
 3. **Sources:** copy `batkol/sources_local.example.py` to `batkol/sources_local.py` and point it at your files.
+   ASR is Parakeet: install whisper.cpp's `parakeet-cli` and its model and set `PARAKEET_CLI` and
+   `PARAKEET_MODEL` there (`docs/asr.md`), or set `BATKOL_ASR=whisper`.
 4. **rclone remote named `gdrive`** for the Drive that holds the inputs (`gdrive:batkol/`, read-only) and
    the outputs (`gdrive:batkol-out/`); the code hard-codes `gdrive:`. Drive is slow: never a working directory.
 5. **State and inputs:** `bash scripts/restore_state.sh [chapter ...]` runs `uv sync`, copies saved state

@@ -27,3 +27,7 @@ CHAPTERS = {
 }
 
 PIMS_L01 = "batkol/<course folder>/Lesson01.mp3"  # instruction phrases ("How do you say…"); optional
+
+# Parakeet, the ASR of chapters fetched from 2026-11-18 (docs/asr.md); local paths, not on Drive.
+PARAKEET_CLI = None    # e.g. "/mnt/c/<tools>/msys64/ucrt64/bin/parakeet-cli.exe"
+PARAKEET_MODEL = None  # e.g. "/mnt/c/<tools>/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"

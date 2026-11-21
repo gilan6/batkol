@@ -3,19 +3,20 @@
   python -m batkol.analyze <chapter> nl|en             # resumable: rerun to continue
   python -m batkol.analyze <chapter> nl|en --slice 60  # time a 60 s slice first (writes no cache)
   python -m batkol.analyze <chapter> nl|en --stop-after asr|emissions [--asr-minutes 15]
-      # steps under 25 min: end the run after that stage; whisper starts no 5-min window after
-      # 15 min (rerun to continue). On 6 cores: a 21-min chapter in 2 runs, a 39-min one in 4
+      # steps under 25 min: end the run after that stage; ASR starts no 5-min window after
+      # 15 min (rerun to continue). Whisper on 6 cores: a 21-min chapter in 2 runs, a 39-min one in 4
 Threads: BATKOL_THREADS (default 4). Progress bars go to stderr; log the run and tail -f it.
 
 Stages, cached in ~/work/<chapter>/ and skipped when present:
-  <lang>_asr.jsonl     whisper long-form, 5-min windows (resumable)
+  <lang>_asr.jsonl     ASR long-form (whisper or Parakeet: `batkol.sources.flow`), 5-min windows (resumable)
   <lang>_emission.npy  CTC emissions (MMS_FA)
   -- the chapter text must exist from here on (`batkol.edition` writes it) --
   nl: nl_align.json    book tokens force-aligned
-  en: en_align.json    whisper tokens force-aligned
-      en_gapfill.json  batched gap pass (words long-form whisper dropped)
+  en: en_align.json    ASR tokens force-aligned
+      en_gapfill.json  batched gap pass (words the long-form ASR dropped)
       en_match2.json   book sentence of every spoken token
   index                ~/work/index/<lang>_<chapter>.json (NL gap pass runs inside)
+  nl, with snap: the edition check again (`batkol.edition`), its gate now scored by nl_align.json
 """
 import argparse
 import json
@@ -25,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from . import align, asr, cuts, index, sources
+from . import align, asr, cuts, index, snap, sources
 from .audio import SR, cached
 from .sentences import chapter_sentences
 
@@ -106,9 +107,9 @@ def time_slice(x, lang, dur):
     align.emissions(seg)
     e = time.time() - t
     full = len(x) / SR
-    print(f"slice {dur:.0f} s at {t0:.0f} s: whisper {a:.1f} s ({n} words, rtf {a / dur:.3f}), "
+    print(f"slice {dur:.0f} s at {t0:.0f} s: {asr.BACKEND} {a:.1f} s ({n} words, rtf {a / dur:.3f}), "
           f"emissions {e:.1f} s (rtf {e / dur:.3f}); models loaded in {load:.0f} s")
-    print(f"projected for {full / 60:.1f} min of audio: whisper {a / dur * full / 60:.1f} min, "
+    print(f"projected for {full / 60:.1f} min of audio: {asr.BACKEND} {a / dur * full / 60:.1f} min, "
           f"emissions {e / dur * full / 60:.1f} min")
 
 
@@ -118,20 +119,23 @@ def main():
     ap.add_argument("lang", choices=["nl", "en"])
     ap.add_argument("--slice", type=float, help="time this many seconds of audio, write nothing")
     ap.add_argument("--stop-after", choices=["asr", "emissions"], help="end the run after this stage")
-    ap.add_argument("--asr-minutes", type=float, help="whisper starts no new window after this many minutes")
+    ap.add_argument("--asr-minutes", type=float, help="ASR starts no new window after this many minutes")
     a = ap.parse_args()
     src = sources.load(a.chapter)[a.lang]
+    f = sources.flow(a.chapter)
+    asr.BACKEND, snap.ON = f["asr"], f["snap"]
     run = WORK / a.chapter
     run.mkdir(parents=True, exist_ok=True)
     (WORK / "cache").mkdir(exist_ok=True)
     x = np.array(cached(src["local"], WORK / "cache"))
-    print(f"{a.chapter} {a.lang}: {len(x) / SR / 60:.1f} min of audio", flush=True)
+    print(f"{a.chapter} {a.lang}: {len(x) / SR / 60:.1f} min of audio; {f['asr']}{' + snap' if f['snap'] else ''}",
+          flush=True)
     if a.slice:
         return time_slice(x, a.lang, a.slice)
     words = asr.transcribe_long(x, a.lang, run / f"{a.lang}_asr.jsonl",
                                 budget_s=a.asr_minutes * 60 if a.asr_minutes else None)
     if words is None:
-        raise SystemExit(f"[stop] whisper used its {a.asr_minutes:g} min; rerun to continue")
+        raise SystemExit(f"[stop] {asr.BACKEND} used its {a.asr_minutes:g} min; rerun to continue")
     print(f"[asr] {len(words)} words", flush=True)
     if a.stop_after == "asr":
         return
@@ -154,6 +158,9 @@ def main():
         stage(run / "en_match2.json", lambda: run_en_match(chapter_sentences(text),
                                                            sorted(toks + gap, key=lambda t: t["s"])))
     index.build(f"{a.lang}_{a.chapter}")
+    if a.lang == "nl" and snap.ON:  # the edition's runs again, with snap's gate (needs nl_align.json)
+        from . import edition
+        edition.main(a.chapter, "nl")
 
 
 if __name__ == "__main__":

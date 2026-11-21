@@ -198,15 +198,22 @@ def qa_sample(lesson_json, bank_path, n=10, seed=0):
     bank = SpanBank(bank_path)
     keys = {"nl": "nl_ch01", "en": "en_ch01", "pims": "pims_L01"}
     idx = {k: Index(v) for k, v in keys.items()}
-    out = []
+    todo = []
     for c in risky + rest[:n]:
         if any(r.get("by") == "qa" for r in bank.recs.get(c["clip_id"], [])):
             continue
         ix = idx[c["source"]]
         x = cached(ix.local, Path.home() / "work" / "cache")
         seg = np.ascontiguousarray(x[int(c["start"] * SR):int(c["end"] * SR)], dtype=np.float32)
-        lang = "nl" if c["source"] == "nl" else "en"
-        hyp = [t for w in asr.transcribe(seg, lang) for t in spoken_tokens(w["w"], lang)]
+        todo.append((c, ix, seg, "nl" if c["source"] == "nl" else "en"))
+    hyps = {}
+    for lang in ("nl", "en"):  # one ASR call per language (Parakeet loads its model once per call)
+        part = [k for k, t in enumerate(todo) if t[3] == lang]
+        for k, words in zip(part, asr.transcribe_many([todo[k][2] for k in part], lang) if part else []):
+            hyps[k] = [t for w in words for t in spoken_tokens(w["w"], lang)]
+    out = []
+    for k, (c, ix, seg, lang) in enumerate(todo):
+        hyp = hyps[k]
         exp = [w["tok"] for w in ix.words if w["s"] >= c["start"] - 0.03 and w["e"] <= c["end"] + 0.03]
         ratio, flags = verify.edge_report(exp, hyp)
         edge = [f for f in flags if f.split(":")[0].endswith(("missing", "extra"))]
