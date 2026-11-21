@@ -22,7 +22,7 @@ import numpy as np
 from . import progress, sources
 
 SR = 16000
-THREADS = int(os.environ.get("BATKOL_THREADS", 4))  # CPU threads; align.py reads the same variable
+THREADS = int(os.environ.get("BATKOL_THREADS", 4))  # ASR CPU threads (emissions: BATKOL_EM_THREADS, align.py)
 BACKEND = os.environ.get("BATKOL_ASR", "parakeet")   # parakeet | whisper; analyze, index: from sources.flow
 PARAKEET_CLI = os.environ.get("BATKOL_PARAKEET_CLI") or sources.PARAKEET_CLI
 PARAKEET_MODEL = os.environ.get("BATKOL_PARAKEET_MODEL") or sources.PARAKEET_MODEL

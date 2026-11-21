@@ -8,7 +8,7 @@ What a machine needs to run the whole flow, and how to check it. Numbers are obs
 | Item | Requirement | Why |
 |---|---|---|
 | OS | Linux, or Windows 11 + WSL2 Ubuntu | The lock targets `linux / x86_64`; bash scripts; ffmpeg via subprocess |
-| CPU | x86_64, ≥ 4 cores | `BATKOL_THREADS` sets the threads (default 4); physical cores work best |
+| CPU | x86_64, ≥ 4 cores | `BATKOL_THREADS`: ASR threads (default 4; physical cores); emissions use every logical CPU (`BATKOL_EM_THREADS`) |
 | RAM | 16 GB | `analyze` loads whisper and MMS_FA together (peak 4.2 GB); a 2-hour chapter's render peaks at 3 GB |
 | Disk | ≥ 25 GB free | venv 1.5 GB, models ~5 GB *(assumed)*, inputs, 16 kHz caches (~130 MB per 35 min of audio) |
 | GPU | none | Every model runs on CPU |

@@ -41,4 +41,11 @@ steps. So the saving has to come from compute.
 - 3, done (2026-11-21): `asr.transcribe_many`. The gap pass sends 12 windows per call, lesson QA one call per
   language. Ch. 5: same gap results and indexes; NL analyze (gap pass, index) 102 → 67 s. Lesson 07 QA,
   26 clips: 47 → 13 s, same results (whisper: 353 s).
-- 1a, 4: in progress.
+- 4, done: `scripts/chapter.sh`. On a fully cached copy of ch. 5 every step ran (27 s) and changed nothing
+  (indexes, edition results, units).
+- Emissions on every logical CPU (12 threads on the 6 cores; `BATKOL_EM_THREADS`), now the default: 120 s
+  slice 51.1 → 46.3 s (−10 %), the same token times.
+- 1a, int8: rejected. A 120 s slice ran 1.45–1.55× faster, but a whole chapter (ch. 5) only 1.3× over fp32 on
+  6 threads (NL 16.8 → 12.7 min; ~1.15× over 12 threads), and it moved word times (within 20 ms: NL 91 %,
+  EN 61 %) and edge scores: 253 units instead of 265 (12 more merges). Cuts still clean (0 in speech).
+- Next: 1b (EN without emissions, −14 min) or 1c (emissions on the GPU); each needs a chapter A/B.

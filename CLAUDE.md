@@ -82,7 +82,8 @@ See `docs/flow_v2.md` for the reasons, with data, and the status.
 ```bash
 # A new chapter's interleaved audiobook: one audio pass per source,
 # then cutting only. Register it in batkol/sources_local.py; the id's ch<number> picks the EPUB chapter.
-# BATKOL_THREADS = physical cores (default 4); append each run to ~/work/logs/<chapter>.log (live bars: tail -f).
+# BATKOL_THREADS = physical cores (ASR; default 4); append each run to ~/work/logs/<chapter>.log (live bars: tail -f).
+bash scripts/chapter.sh b2ch02                          # every step below back to back (resumable; docs/speed.md)
 uv run python -m batkol.sources fetch b2ch02            # resolve Drive paths, download audio + EPUBs
 uv run python -m batkol.analyze b2ch02 nl --slice 60    # time a slice first (working rule)
 uv run python -m batkol.analyze b2ch02 nl --stop-after asr   # Parakeet ASR (~0.1x the audio length on the iGPU)

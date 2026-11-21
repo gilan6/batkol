@@ -5,7 +5,8 @@
   python -m batkol.analyze <chapter> nl|en --stop-after asr|emissions [--asr-minutes 15]
       # steps under 25 min: end the run after that stage; ASR starts no 5-min window after
       # 15 min (rerun to continue). Whisper on 6 cores: a 21-min chapter in 2 runs, a 39-min one in 4
-Threads: BATKOL_THREADS (default 4). Progress bars go to stderr; log the run and tail -f it.
+Threads: BATKOL_THREADS for ASR (default 4), BATKOL_EM_THREADS for emissions (default: every logical CPU).
+Progress bars go to stderr; log the run and tail -f it.
 
 Stages, cached in ~/work/<chapter>/ and skipped when present:
   <lang>_asr.jsonl     ASR long-form (whisper or Parakeet: `batkol.sources.flow`), 5-min windows (resumable)

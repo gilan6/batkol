@@ -13,7 +13,8 @@ from .textnorm import words
 
 FRAME = 320  # samples per emission frame (20 ms at 16 kHz)
 BUNDLE = torchaudio.pipelines.MMS_FA
-THREADS = int(os.environ.get("BATKOL_THREADS", 4))  # CPU threads, as in asr.py
+# Every logical CPU (SMT): 6-core laptop, 12 threads vs 6: emissions 10 % faster, the same token times.
+THREADS = int(os.environ.get("BATKOL_EM_THREADS", os.cpu_count() or 4))
 _model = None
 
 
