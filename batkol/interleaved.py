@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import build, sources
+from . import build, sources, subtitles
 from .index import LOW_SCORE, Index
 from .sentences import chapter_sentences
 
@@ -323,6 +323,8 @@ def main():
     cmp = compare(units, a.compare) if a.compare else None
     write_tsv(units, src, out / f"{name}.tsv")
     (out / "units.json").write_text(json.dumps(units, ensure_ascii=False, indent=1))
+    if not a.no_render:  # the MP3 carries its text (batkol.subtitles)
+        subtitles.tag(out / f"{name}.mp3", name, "interleaved", subtitles.interleaved_segments(units))
     rep = report(a.chapter, name, units, stats, cov, left, bstats, cmp)
     (out / f"{name}_report.md").write_text(rep)
     print(rep[:3000])

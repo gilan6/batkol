@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batkol player</title>
+<style>
+:root {
+  --bg: #fbfaf7; --fg: #1f1e1b; --muted: #6d6b65; --line: #e4e1d9; --chip: #efece4;
+  --cur: #fff0bf; --cur-edge: #c9961a; --accent: #2f6f55; --btn: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151513; --fg: #ebe9e3; --muted: #9b998f; --line: #2d2c28; --chip: #25241f;
+    --cur: #3a3120; --cur-edge: #e0b34a; --accent: #7cc7a2; --btn: #1f1e1b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+body { font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header {
+  position: sticky; top: 0; z-index: 2; background: var(--bg);
+  border-bottom: 1px solid var(--line); padding: 10px 16px 8px;
+}
+.bar { display: flex; align-items: center; gap: 10px; }
+.pick {
+  flex: none; display: inline-block; padding: 7px 12px; border-radius: 8px;
+  background: var(--accent); color: var(--bg); font-weight: 600; font-size: 15px; cursor: pointer;
+}
+.pick input { display: none; }
+#title { flex: 1; min-width: 0; font-size: 15px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+audio { display: block; width: 100%; margin-top: 8px; height: 40px; }
+.speeds { display: flex; gap: 6px; margin-top: 6px; }
+.speeds button {
+  flex: 1; padding: 6px 0; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--btn); color: var(--fg); font: 600 14px system-ui, sans-serif;
+}
+.speeds button.on { border-color: var(--accent); color: var(--accent); }
+main { padding: 6px 0 45vh; }
+.seg {
+  display: grid; grid-template-columns: 1fr auto; column-gap: 10px; align-items: baseline;
+  padding: 10px 16px; border-left: 4px solid transparent; cursor: pointer;
+}
+.seg + .seg { border-top: 1px solid var(--line); }
+.seg.cur { background: var(--cur); border-left-color: var(--cur-edge); }
+.kind {
+  grid-column: 1 / -1; justify-self: start; margin-bottom: 2px; padding: 0 6px; border-radius: 4px;
+  background: var(--chip); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .03em;
+}
+.text { overflow-wrap: anywhere; }
+.time { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.seg.nl .text { font-weight: 600; }
+.seg.en .text { font-style: italic; }
+.seg.frame { padding-top: 6px; padding-bottom: 6px; }
+.seg.frame .text { font-size: 15px; font-style: normal; color: var(--muted); }
+.seg.passage .text { font-weight: 500; }
+#msg { padding: 16px; color: var(--muted); font-size: 16px; }
+#msg:empty { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <label class="pick">Open MP3<input id="file" type="file" accept="audio/mpeg,.mp3"></label>
+    <div id="title">No file open</div>
+  </div>
+  <audio id="audio" controls preload="metadata"></audio>
+  <div class="speeds" id="speeds"></div>
+</header>
+<p id="msg">Open an MP3 that carries its text. The text follows the audio; tap a line to play from there.</p>
+<main id="list"></main>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const audio = $("#audio"), list = $("#list"), msg = $("#msg");
+const LABEL = { passage: "Listen", en_cue: "English", nl_target: "Dutch", repeat_only: "Repeat", buildup: "Dutch",
+                nl_slow: "Dutch, slow", en: "English", nl: "Dutch" };
+const SPEEDS = [0.75, 0.9, 1, 1.1];
+let segs = [], rows = [], cur = -1, key = null, title = "", holdScroll = 0;
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } }
+};
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+// ---- ID3v2.3 / v2.4 ----
+const syncsafe = (b, o) => (b[o] << 21) | (b[o + 1] << 14) | (b[o + 2] << 7) | b[o + 3];
+const be32 = (b, o) => ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3];
+const decode = (b, enc) => new TextDecoder(["latin1", "utf-16", "utf-16be", "utf-8"][enc] || "utf-8").decode(b);
+function term(b, from, enc) {  // [end of the string, start of what follows]
+  const wide = enc === 1 || enc === 2;
+  for (let i = from; i < b.length; i += wide ? 2 : 1) {
+    if (b[i] === 0 && (!wide || b[i + 1] === 0)) return [i, i + (wide ? 2 : 1)];
+  }
+  return [b.length, b.length];
+}
+function unsync(b) {
+  const out = [];
+  for (let i = 0; i < b.length; i++) { out.push(b[i]); if (b[i] === 0xff && b[i + 1] === 0) i++; }
+  return new Uint8Array(out);
+}
+async function readFrames(blob) {
+  const h = new Uint8Array(await blob.slice(0, 10).arrayBuffer());
+  if (h[0] !== 0x49 || h[1] !== 0x44 || h[2] !== 0x33) return [];
+  const ver = h[3], flags = h[5];
+  let b = new Uint8Array(await blob.slice(10, 10 + syncsafe(h, 6)).arrayBuffer());
+  if (flags & 0x80 && ver === 3) b = unsync(b);
+  let o = flags & 0x40 ? (ver === 4 ? syncsafe(b, 0) : be32(b, 0) + 4) : 0;
+  const frames = [];
+  while (o + 10 <= b.length) {
+    const id = String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+    if (!/^[A-Z0-9]{4}$/.test(id)) break;
+    const n = ver === 4 ? syncsafe(b, o + 4) : be32(b, o + 4);
+    frames.push({ id, d: b.subarray(o + 10, o + 10 + n) });
+    o += 10 + n;
+  }
+  return frames;
+}
+function textOf(frames) {
+  let name = "";
+  for (const f of frames) if (f.id === "TIT2") name = decode(f.d.subarray(1), f.d[0]).replace(/\0+$/, "");
+  for (const f of frames) if (f.id === "TXXX") {
+    const enc = f.d[0], [e, v] = term(f.d, 1, enc);
+    if (decode(f.d.subarray(1, e), enc) === "BATKOL_TIMELINE") {
+      const tl = JSON.parse(decode(f.d.subarray(v), enc).replace(/\0+$/, ""));
+      return { title: tl.title || name, segs: tl.segments };
+    }
+  }
+  for (const f of frames) if (f.id === "SYLT") {  // synced lyrics: one line per entry
+    const enc = f.d[0], ms = f.d[4] === 2, out = [];
+    let [, o] = term(f.d, 6, enc);
+    while (o < f.d.length) {
+      const [e, n] = term(f.d, o, enc);
+      if (n + 4 > f.d.length) break;
+      out.push({ t: ms ? be32(f.d, n) / 1000 : 0, kind: "line", text: decode(f.d.subarray(o, e), enc).trim() });
+      o = n + 4;
+    }
+    if (out.length) return { title: name, segs: out };
+  }
+  for (const f of frames) if (f.id === "USLT") {  // LRC lines
+    const enc = f.d[0], [, v] = term(f.d, 4, enc), out = [];
+    for (const line of decode(f.d.subarray(v), enc).split(/\r?\n/)) {
+      const m = line.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+      if (m) out.push({ t: +m[1] * 60 + +m[2], kind: "line", text: m[3].trim() });
+    }
+    if (out.length) return { title: name, segs: out };
+  }
+  return null;
+}
+
+// ---- view ----
+function render() {
+  list.textContent = "";
+  rows = segs.map(s => {
+    const r = document.createElement("div");
+    r.className = `seg ${s.kind || ""} ${s.lang || ""}`;
+    if (LABEL[s.kind]) {
+      const k = document.createElement("span");
+      k.className = "kind";
+      k.textContent = LABEL[s.kind];
+      r.append(k);
+    }
+    const tx = document.createElement("span"), tm = document.createElement("span");
+    tx.className = "text";
+    tx.textContent = s.text;
+    tm.className = "time";
+    tm.textContent = mmss(s.t);
+    r.append(tx, tm);
+    r.addEventListener("click", () => { audio.currentTime = s.t + 0.01; audio.play(); });
+    list.append(r);
+    return r;
+  });
+}
+function at(t) {  // the last segment that has started
+  let lo = 0, hi = segs.length - 1, k = -1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (segs[m].t <= t + 0.05) { k = m; lo = m + 1; } else hi = m - 1;
+  }
+  return k;
+}
+function tick() {
+  const k = at(audio.currentTime);
+  if (k === cur) return;
+  if (rows[cur]) rows[cur].classList.remove("cur");
+  cur = k;
+  if (rows[k]) {
+    rows[k].classList.add("cur");
+    if (Date.now() > holdScroll) rows[k].scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  lockScreen();
+}
+for (const ev of ["timeupdate", "seeked", "loadedmetadata"]) audio.addEventListener(ev, tick);
+for (const ev of ["wheel", "touchmove"]) addEventListener(ev, () => { holdScroll = Date.now() + 5000; }, { passive: true });
+
+// ---- lock screen: the line being said, and segment skips ----
+function lockScreen() {
+  if (!("mediaSession" in navigator) || !window.MediaMetadata) return;
+  const s = segs[cur];
+  navigator.mediaSession.metadata = new MediaMetadata({ title: s ? s.text.slice(0, 140) : title, artist: title, album: "Batkol" });
+}
+function jump(d) {
+  const k = d < 0 && cur >= 0 && audio.currentTime - segs[cur].t > 2 ? cur : Math.max(0, Math.min(segs.length - 1, cur + d));
+  if (segs[k]) audio.currentTime = segs[k].t + 0.01;
+}
+if ("mediaSession" in navigator) {
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) { /* unsupported */ } };
+  set("play", () => audio.play());
+  set("pause", () => audio.pause());
+  set("previoustrack", () => jump(-1));
+  set("nexttrack", () => jump(1));
+  set("seekbackward", () => { audio.currentTime = Math.max(0, audio.currentTime - 10); });
+  set("seekforward", () => { audio.currentTime += 10; });
+}
+
+// ---- speed, remembered position ----
+const speedBox = $("#speeds");
+function setSpeed(v) {
+  audio.playbackRate = v;
+  audio.preservesPitch = true;
+  store.set("batkol:speed", String(v));
+  for (const b of speedBox.children) b.classList.toggle("on", +b.dataset.v === v);
+}
+for (const v of SPEEDS) {
+  const b = document.createElement("button");
+  b.textContent = `${v}×`;
+  b.dataset.v = v;
+  b.addEventListener("click", () => setSpeed(v));
+  speedBox.append(b);
+}
+audio.addEventListener("ratechange", () => { for (const b of speedBox.children) b.classList.toggle("on", +b.dataset.v === audio.playbackRate); });
+const save = () => { if (key && audio.currentTime > 0) store.set(key, audio.currentTime.toFixed(1)); };
+setInterval(() => { if (!audio.paused) save(); }, 5000);
+audio.addEventListener("pause", save);
+addEventListener("pagehide", save);
+document.addEventListener("visibilitychange", save);
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.code === "Space") { e.preventDefault(); audio.paused ? audio.play() : audio.pause(); }
+  if (e.code === "ArrowDown") { e.preventDefault(); jump(1); }
+  if (e.code === "ArrowUp") { e.preventDefault(); jump(-1); }
+});
+
+// ---- open ----
+async function open(blob, name) {
+  save();
+  let got = null;
+  try { got = textOf(await readFrames(blob)); } catch (e) { got = null; }
+  segs = got ? got.segs.filter(s => s && s.text).sort((a, b) => a.t - b.t) : [];
+  title = (got && got.title) || name;
+  $("#title").textContent = title;
+  msg.textContent = segs.length ? "" : "No timed text in this MP3: it plays as plain audio.";
+  cur = -1;
+  render();
+  if (audio.src) URL.revokeObjectURL(audio.src);
+  audio.src = URL.createObjectURL(blob);
+  key = `batkol:pos:${name}:${blob.size}`;
+  const pos = +store.get(key) || 0;
+  setSpeed(+store.get("batkol:speed") || 1);
+  audio.addEventListener("loadedmetadata", () => {
+    if (pos > 5 && pos < audio.duration - 5) { audio.currentTime = pos; msg.textContent = `Resumed at ${mmss(pos)}.`; }
+    tick();
+  }, { once: true });
+}
+$("#file").addEventListener("change", e => { const f = e.target.files[0]; if (f) open(f, f.name); });
+const src = new URLSearchParams(location.search).get("src");  // for testing from a web server
+if (src) fetch(src).then(r => r.blob()).then(b => open(b, src.split("/").pop()));
+setSpeed(+store.get("batkol:speed") || 1);
+</script>
+</body>
+</html>

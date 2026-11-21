@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import build
+from . import build, subtitles
 from .clipbank import SpanBank, span_id
 from .index import LOW_SCORE, Index
 
@@ -65,6 +65,7 @@ class Sources:
     """The three indexes plus the chapter's NL<->EN sentence groups."""
 
     def __init__(self, chapter="ch01"):
+        self.chapter = chapter
         self.idx = {"nl": Index(f"nl_{chapter}"), "en": Index(f"en_{chapter}"), "pims": Index("pims_L01")}
         self.units = json.loads((WORK / chapter / "units.json").read_text())
         self.nl_word = {w["book_i"]: i for i, w in enumerate(self.idx["nl"].words) if w.get("book_i") is not None}
@@ -562,6 +563,8 @@ def listen_check(src, timeline, bank, out, name):
     lst.mkdir(exist_ok=True)
     build.encode_mp3(np.concatenate(parts), lst / f"{name}_listen_check.mp3")
     (lst / f"{name}_listen_check.json").write_text(json.dumps(rows, indent=1))
+    subtitles.tag(lst / f"{name}_listen_check.mp3", f"{name} listening check", "check",
+                  subtitles.check_segments(rows, subtitles.Texts(src.chapter, src.idx)))
     for _, p, _ in pieces:
         bank.list_for(p["id"], name)
     return len(pieces)
@@ -674,7 +677,7 @@ def main(spec_path, out, name=None, items_k=None, record=True):
                              **defs_of(chapter, new_sents, "sentence"),
                              **defs_of(chapter, [r for r in reviews if r["id"] in resplit], "item")})
     sidecar, gains, secs = render(src, tl, out, name)
-    rep = dict(lesson=name, day=day, items=[it["id"] for it in items[:k]],
+    rep = dict(lesson=name, chapter=chapter, day=day, items=[it["id"] for it in items[:k]],
                reviews=[r["id"] for r in reviews], recombinations=[c["id"] for c in new_combos + new_sents],
                minutes=round(secs / 60, 2), gains_db=gains,
                coverage_s=coverage(tl), frames={kk: v["src"] for kk, v in frames.items()}, dropped=dropped,
@@ -684,6 +687,7 @@ def main(spec_path, out, name=None, items_k=None, record=True):
                index_versions={kk: v.version for kk, v in src.idx.items()},
                first_play_speed=first_speed, recorded=record)
     (out / f"{name}.json").write_text(json.dumps(dict(report=rep, timeline=sidecar), ensure_ascii=False, indent=1))
+    subtitles.tag(out / f"{name}.mp3", name, "lesson", subtitles.lesson_segments(sidecar, subtitles.Texts(chapter, src.idx)))
     rep["listen_check_clips"] = listen_check(src, tl, bank, out, name) if record else "skipped (--no-record)"
     print(json.dumps(rep, indent=1))
     return rep

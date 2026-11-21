@@ -45,7 +45,8 @@ build uses the GPU from WSL2, `docs/asr.md`). Setup and verification: `docs/setu
 | Code, docs, lesson specs (book-token ranges, no text) | this repo | yes |
 | Inputs: audiobooks, EPUBs, Pimsleur | `gdrive:batkol/` (read-only); paths in `batkol/sources_local.py` (git-ignored; template `sources_local.example.py`) | never |
 | State: indexes, stage caches, clip bank, repaired text | `~/work`, backed up to `gdrive:batkol-out/state/` | never |
-| Audio for listening (audio files only) | `gdrive:batkol-out/HP/{lessons,book1,book2}/`, `gdrive:batkol-out/50l/lessons/` | never |
+| Audio for listening (audio files only; each MP3 carries its text) | `gdrive:batkol-out/HP/{lessons,book1,book2}/`, `gdrive:batkol-out/50l/lessons/` | never |
+| The viewer for those MP3s (`batkol/viewer.html`) | `gdrive:batkol-out/viewer.html`, once | yes |
 | Listening tests, with their clip lists and instructions | `gdrive:batkol-out/HP/listening/` (a subfolder per experiment) | never |
 | Their metadata: sidecar JSON, TSV, reports, READMEs | `gdrive:batkol-out/HP/meta/` and `50l/meta/`, one folder per lesson or chapter | never |
 
@@ -81,6 +82,9 @@ See `docs/flow_v2.md` for the reasons, with data.
    NL slowed to 0.8× with the pitch kept (`build.atempo`), then EN, then NL at normal speed.
    Levels (`batkol/build.py`): every source to -18 LUFS; an utterance more than 3 dB off is pulled
    back (by at most 6 dB); a -1 dBFS look-ahead limiter on the final mix.
+   Every MP3 (lesson, listening check, interleaved chapter) carries its timed text in its ID3 tag
+   (`batkol/subtitles.py`): the book's own words per segment, for `viewer.html` and for music players with
+   synced lyrics.
 4. **QA:** listening verdicts (gate builds) and sampled re-transcription (measures the
    index, never gates), both in `~/work/bank/spans.jsonl` (`batkol/clipbank.py`).
 
@@ -113,6 +117,8 @@ uv run python -m batkol.lesson batkol/lessons/lesson03.json ~/work/lesson03  # b
 uv run python -m batkol.lesson batkol/lessons/lesson05.json ~/work/lesson05_v2 --items 5 --no-record  # rebuild, state untouched
 bash scripts/publish.sh HP/lessons HP/meta/lessons/lesson03 ~/work/lesson03/*  # after writing its README.md there
 bash scripts/publish.sh HP/listening HP/listening ~/work/lesson03/listening/*  # its listening list
+uv run python -m batkol.subtitles lesson ~/work/lesson07_v2 ch01        # put the text into an older build's MP3
+uv run python -m batkol.subtitles interleaved ~/work/b2ch05/interleaved  # (builds do it themselves)
 # Long items (> 12 words / 4.5 s speech) need "parts" in the spec: book ranges cut where ok_cut allows,
 # each with "en_book" (audiobook cue) and/or "gloss" (Piper). Report field "uncovered" must stay empty.
 uv run python -m batkol.validate_index all                             # index vs re-transcription history
