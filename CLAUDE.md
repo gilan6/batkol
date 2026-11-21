@@ -5,10 +5,17 @@ Pimsleur-style Dutch lessons and interleaved audiobooks, cut from the Harry Pott
 - English: Audible full cast.
 - Instruction phrases ("frames"): Pimsleur Dutch I.
 
-## Privacy (this repo is public)
+## What goes in this repo (it is public)
 
-- Anything about the user, their machine or accounts goes in `private/` (git-ignored), never in a tracked
-  file. Commit messages are public too.
+This repo is the product: code that runs, docs on how to use it, and the measured results behind its
+defaults. Plans, experiments in progress, build journals, TODOs and anything about the user, their machine or
+accounts go in `private/` (git-ignored here; tracked only in the private workspace repo). For example:
+- `docs/asr.md`, what the ASR settings do and the numbers behind them: here.
+- A plan of subtitle formats to try, or a TODO list of drill types: `private/docs/`.
+- A chapter's build journal (timings, levels, what broke): `private/docs/`; the fix it led to: here.
+
+- Commit messages are public too. Publishing here needs the user's OK each time; the private repo may be
+  pushed at will.
 - Git hooks block personal data in commits and pushes. Enable them once per clone:
   `git config core.hooksPath scripts/hooks`. Never bypass them: fix the hit or ask the user.
 - Rewriting public history needs the user's OK.
