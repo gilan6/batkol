@@ -52,4 +52,4 @@ The chapter rebuilt three ways from the same emissions and NL alignment:
 ## Not covered
 
 - Other chapters. Aligning the snapped book words instead of Parakeet's EN words (could avoid the extra EN
-  merges). Parakeet's f16 model. Faster steps: `docs/speed.md`.
+  merges). Parakeet's f16 model.

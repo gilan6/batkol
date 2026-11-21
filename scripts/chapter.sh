@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One chapter's interleaved audiobook, every step back to back (docs/speed.md):
+# One chapter's interleaved audiobook, every step back to back:
 #   bash scripts/chapter.sh b2ch06        # then: tail -f ~/work/logs/b2ch06.log
 # Register the chapter in batkol/sources_local.py first. Resumable: rerun after any stop, cached stages
 # are skipped. Exit 3: the edition check needs a decision (see ~/work/<chapter>/edition_<lang>.md).
