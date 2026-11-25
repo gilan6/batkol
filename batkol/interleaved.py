@@ -19,7 +19,8 @@ unreliable CTC score (< LOW_SCORE: overlapping, whispered or emotional lines;
 this rule caught every EN defect the re-transcriptions found in HP1), or when
 an NL cut falls where the narration departs from the text for a few words
 (`batkol.edition` runs: book word timings are unreliable there).
-Merging stops at MAX_NL_S of Dutch speech per unit.
+Merging stops at MAX_NL_S of Dutch speech per unit, except across a boundary with no pause: there a longer
+unit beats a cut through speech (HP2 ch. 6: a Howler read without a pause).
 
 Output in ~/work/<chapter>/interleaved/ (or --out): <name>.mp3, <name>.tsv, <name>_report.md, units.json.
 TSV out_start, out_en, out_nl2: where a unit's first NL, EN and second NL play start in the MP3 (s).
@@ -133,7 +134,7 @@ def plan(nl, en, groups, risk_merge=True, max_nl_s=MAX_NL_S, runs=()):
         rs = cn["reasons"] + ce["reasons"]
         hard = [r for r in rs if r.endswith(("_no_pause", "_overlap"))]
         want = hard or (rs and risk_merge)
-        if want and (speech(cur[0], i + 1) <= max_nl_s or any(r.endswith("_overlap") for r in hard)):
+        if want and (speech(cur[0], i + 1) <= max_nl_s or hard):  # no pause: a long unit beats a cut in speech
             cur.append(i + 1)
             merged += rs
             continue
