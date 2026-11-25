@@ -1,0 +1,21 @@
+{
+ "comment": "Book-token ranges only (no book text); glosses are literal English written for the drill (fallback where an audiobook cue is given; the only cue where the audiobook English says something else). Continues lesson07 in chapter order (U28a on): U28a-U30a as lesson06 specified them; U30b and U31 new, each in two parts at its clause break. Units 28-30 fit (32.2 min); U31 does not, so the next lesson continues at U31.",
+ "lesson": "lesson08",
+ "day": 8,
+ "chapter": "ch01",
+ "minutes": 30,
+ "tolerance_min": 2.5,
+ "items": [
+  {"id": "U28a", "unit": 28, "nl_book": [592, 598], "en_book": [588, 596], "gloss": "when he was stuck in the usual traffic jam"},
+  {"id": "U28b", "unit": 28, "nl_book": [599, 609], "en_book": [597, 612], "gloss": "he noticed that a lot of strangely dressed people were walking around"},
+  {"id": "U29", "unit": 29, "nl_book": [610, 613], "en_book": [613, 615], "gloss": "people wearing cloaks"},
+  {"id": "U30a", "unit": 30, "nl_book": [614, 623], "en_book": [616, 625], "gloss": "Mr Dursley hated people in weird clothes"},
+  {"id": "U30b", "unit": 30, "nl_book": [624, 642], "parts": [
+   {"nl_book": [624, 634], "en_book": [626, 633], "gloss": "the crazy things you saw young people wearing these days"},
+   {"nl_book": [635, 642], "en_book": [634, 641], "gloss": "this was surely another stupid fad"}]},
+  {"id": "U31", "unit": 31, "nl_book": [643, 661], "parts": [
+   {"nl_book": [643, 650], "en_book": [642, 649], "gloss": "he drummed his fingers on the steering wheel"},
+   {"nl_book": [651, 661], "en_book": [650, 663], "gloss": "and looked at a bunch of half-wits standing right next to him"}]}
+ ],
+ "sentences": [28, 30]
+}
