@@ -29,10 +29,10 @@ The same pipeline also builds lessons from learner content: 50languages, a free 
 
 ## What it makes
 
-Batkol outputs **virtual-player `.zip` bundles** for interleaved chapters (manifest + original audio,
-played offline in `https://gilan6.github.io/batkol/` with synced book text and live speed/pattern controls)
-and **MP3 files** for Pimsleur-style lessons (optional `--mp3` for chapters too). Voices are leveled to the
-same loudness. The videos below exist only for this page.
+Batkol outputs lightweight **virtual-player `.zip` bundles** for both interleaved chapters and
+Pimsleur-style lessons (played offline in `https://gilan6.github.io/batkol/` with synced book text,
+hands-free earbud controls, and live speed/pattern controls; `--mp3` still renders standalone MP3s). Voices
+are leveled to the same loudness. The videos below exist only for this page.
 
 ### Pimsleur-style lessons
 

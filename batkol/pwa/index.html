@@ -224,8 +224,12 @@ main { padding: 6px 0 45vh; }
       <div id="serverList" class="lib-list"></div>
     </div>
     <div id="cacheSec" class="lib-section" style="display:none">
-      <strong>Cached offline (IndexedDB)</strong>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <strong>Cached offline (IndexedDB)</strong>
+        <button id="btnAutoNext" class="small-btn on" title="Automatically play the next cached lesson or chapter when the current one finishes">Auto-next: ON</button>
+      </div>
       <div id="cacheList" class="lib-list"></div>
+      <p id="sharedHint" class="hint" style="display:none"></p>
     </div>
     <div class="lib-section">
       <div class="ctrl-grid">
@@ -256,9 +260,11 @@ main { padding: 6px 0 45vh; }
             <option value="en_nl">EN → NL</option>
             <option value="nl_nl">NL(slow) → NL</option>
             <option value="nl_only">NL only</option>
+            <optgroup id="savedPresetsGroup" label="Saved presets" style="display:none"></optgroup>
             <option value="custom">Custom (blocks)</option>
           </select>
           <button id="btnCustomize" title="Edit, reorder, add or delete blocks">Customize</button>
+          <button id="btnDelPreset" style="display:none" title="Delete this saved preset">Delete preset</button>
         </div>
         <div class="ctrl-group">
           <label for="selGap">Gap</label>
@@ -275,6 +281,7 @@ main { padding: 6px 0 45vh; }
           <div id="blockActions" class="block-actions" style="display:none">
             <button id="btnAddNl">+ NL</button>
             <button id="btnAddEn">+ EN</button>
+            <button id="btnSavePreset" title="Save this block sequence as a named preset">Save preset</button>
             <span class="hint" style="margin:0">Drag any block to reorder (before first / after last works); tap NL/EN to flip.</span>
           </div>
         </div>
@@ -409,6 +416,10 @@ const Store = {
     if (!this.db) return null;
     return (await this._tx("blobs", "readonly", s => s.get(filename)).catch(() => null)) || null;
   },
+  async listBlobKeys() {
+    if (!this.db) return [];
+    return (await this._tx("blobs", "readonly", s => s.getAllKeys()).catch(() => [])) || [];
+  },
   async clearCache() {
     if (this.db) {
       await this._tx("manifests", "readwrite", s => s.clear()).catch(() => {});
@@ -417,16 +428,23 @@ const Store = {
   },
   async deleteManifest(id) {
     if (!this.db) return;
+    const all = await this.listManifests();
+    const target = all.find(m => m.id === id);
     await this._tx("manifests", "readwrite", s => s.delete(id)).catch(() => {});
-    // Garbage-collect audio blobs no longer referenced by any cached manifest
-    const remaining = await this.listManifests();
+    // Keep blobs referenced by remaining manifests AND blobs marked shared:true (chapter/frames packs)
+    const remaining = all.filter(m => m.id !== id);
     const keep = new Set();
     for (const m of remaining) {
       for (const info of Object.values(m.sources || {})) {
         if (info && info.file) keep.add(info.file);
       }
     }
-    const blobKeys = (await this._tx("blobs", "readonly", s => s.getAllKeys()).catch(() => [])) || [];
+    if (target) {
+      for (const info of Object.values(target.sources || {})) {
+        if (info && info.shared && info.file) keep.add(info.file);
+      }
+    }
+    const blobKeys = await this.listBlobKeys();
     for (const bk of blobKeys) {
       if (!keep.has(bk)) {
         await this._tx("blobs", "readwrite", s => s.delete(bk)).catch(() => {});
@@ -577,6 +595,35 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") Wake.sync();
 });
 
+// ---------------- Gentle Completion Chime (zero external assets) ----------------
+let _chimeUrl = null;
+function playChime() {
+  try {
+    if (!_chimeUrl) {
+      const sr = 16000, dur = 0.36, n = Math.floor(sr * dur);
+      const buf = new ArrayBuffer(44 + n * 2);
+      const dv = new DataView(buf);
+      const wr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+      wr(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); wr(8, "WAVE");
+      wr(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+      dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+      wr(36, "data"); dv.setUint32(40, n * 2, true);
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        const note = t < 0.16 ? 523.25 : 659.25; // soft C5 -> E5
+        const lt = t < 0.16 ? t : t - 0.16;
+        const env = Math.min(1, lt / 0.015) * Math.exp(-lt * 10);
+        const s = Math.sin(2 * Math.PI * note * lt) * env * 0.22;
+        dv.setInt16(44 + i * 2, Math.max(-32767, Math.min(32767, Math.round(s * 32767))), true);
+      }
+      _chimeUrl = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+    }
+    const a = new Audio(_chimeUrl);
+    a.volume = 0.6;
+    a.play().catch(() => {});
+  } catch {}
+}
+
 // ---------------- Silent WAV data-URI keep-alive (keeps Android MediaSession alive in pauses) ----------------
 function makeSilentWavUrl() {
   const sr = 8000, n = sr; // 1 s mono 8-bit PCM (tiny ~8 KB)
@@ -606,6 +653,10 @@ const AudioEngine = {
       this.keepAliveEl = new Audio(makeSilentWavUrl());
       this.keepAliveEl.loop = true;
       this.keepAliveEl.volume = 0.01;
+      this.keepAliveEl.addEventListener("pause", () => {
+        // Catches audio-focus loss (call/nav) even while silent inside a lesson recall pause
+        if (state.playing && this.keepAliveEl.paused) pausePlayback(true);
+      });
     }
   },
 
@@ -705,6 +756,19 @@ const AudioEngine = {
     this.applyAllGains();
   },
 
+  pruneChannels(keepKeys) {
+    const keep = new Set(keepKeys);
+    for (const [k, ch] of Object.entries(this.channels)) {
+      if (!keep.has(k)) {
+        ch.el.pause();
+        if (ch.srcNode) { try { ch.srcNode.disconnect(); } catch {} }
+        if (ch.objUrl) { try { URL.revokeObjectURL(ch.objUrl); } catch {} }
+        delete this.channels[k];
+      }
+    }
+    this.applyAllGains();
+  },
+
   async loadSource(key, urlOrBlob, gainDb) {
     const ch = this.ensureChannel(key);
     ch.el.pause();
@@ -761,7 +825,7 @@ const AudioEngine = {
     }
   },
 
-  stopAll() {
+  stopChannels() {
     for (const ch of Object.values(this.channels)) {
       ch.el.pause();
       if (ch.envNode && this.ctx) {
@@ -770,6 +834,10 @@ const AudioEngine = {
         ch.envNode.gain.setValueAtTime(0, t);
       }
     }
+  },
+
+  stopAll() {
+    this.stopChannels();
     this.stopKeepAlive();
   },
 
@@ -810,16 +878,23 @@ function normalizePrefs(saved) {
     preset: "nl_en_nl",
     blocks: cloneBlocks(PRESETS.nl_en_nl),
     customBlocks: cloneBlocks(PRESETS.nl_en_nl),
+    savedPresets: {},
     gap: 1.0,
     pauseScale: 1.0,
     lessonSlow: 0.8,
     textMode: "all",
     leveling: true,
     directAudio: true,
-    wakeLock: false
+    wakeLock: false,
+    autoNext: true
   };
   if (!saved || typeof saved !== "object") return base;
   Object.assign(base, saved);
+  if (!base.savedPresets || typeof base.savedPresets !== "object") base.savedPresets = {};
+  for (const [k, v] of Object.entries(base.savedPresets)) {
+    if (Array.isArray(v) && v.length) base.savedPresets[k] = cloneBlocks(v);
+    else delete base.savedPresets[k];
+  }
   // Migrate legacy { pattern: ["nl1","en","nl2"], speeds: { nl1, en, nl2 } }
   if (!Array.isArray(saved.blocks) || !saved.blocks.length) {
     if (Array.isArray(saved.pattern) && saved.pattern.length) {
@@ -841,7 +916,8 @@ function normalizePrefs(saved) {
   } else {
     base.customBlocks = cloneBlocks(saved.customBlocks);
   }
-  if (base.preset !== "custom" && !PRESETS[base.preset]) base.preset = "custom";
+  const isSaved = base.preset.startsWith("saved:") && base.savedPresets[base.preset.slice(6)];
+  if (base.preset !== "custom" && !PRESETS[base.preset] && !isSaved) base.preset = "custom";
   delete base.pattern;
   delete base.speeds;
   return base;
@@ -867,6 +943,7 @@ const state = {
   subIdx: 0,           // current sub-play block index inside an interleaved unit
   inPause: false,
   skipPauseFn: null,
+  abortCurrent: null,
   loopUnit: false,
   scrubbing: false,
   holdScroll: 0,
@@ -874,6 +951,10 @@ const state = {
   rows: [],
   timeline: { total: 0, entries: [], map: new Map() },
   lastPosSync: 0,
+  unitStartedAt: 0,
+  lastPrevAt: 0,
+  pausedAt: 0,
+  interrupted: false,
   prefs: normalizePrefs(null)
 };
 
@@ -1001,10 +1082,18 @@ function buildInterleavedClip(unit, block, blockIndex) {
 }
 
 function buildLessonClip(step) {
-  const isSlow = step.speed && step.speed < 0.99;
-  const speed = isSlow ? state.prefs.lessonSlow : (step.speed || 1.0);
+  let speed = step.speed || 1.0;
+  let shownSpeed = speed;
+  if (step.baked_speed) {
+    // Clip was pre-stretched with ffmpeg atempo at `baked_speed`: play at native 1.0x when matching!
+    shownSpeed = state.prefs.lessonSlow;
+    speed = Math.abs(shownSpeed - step.baked_speed) < 0.005 ? 1.0 : (shownSpeed / step.baked_speed);
+  } else if (step.speed && step.speed < 0.99) {
+    shownSpeed = state.prefs.lessonSlow;
+    speed = shownSpeed;
+  }
   const pause = Math.round((step.pause || 0) * state.prefs.pauseScale * 100) / 100;
-  const label = `${LABEL[step.kind] || step.kind}${speed !== 1 ? ` ${speed}×` : ""}`;
+  const label = `${LABEL[step.kind] || step.kind}${Math.abs(shownSpeed - 1) > 0.005 ? ` ${shownSpeed}×` : ""}`;
   return { src: step.src, s: step.s, e: step.e, speed, fi: step.fi ?? 0.04, fo: step.fo ?? 0.04, pause, label };
 }
 
@@ -1067,29 +1156,43 @@ async function playClip(clip, myRun, slotStart) {
 
   return new Promise(resolve => {
     let finished = false;
+    let internalPause = false;
     let timer = null, poll = null;
+    const abortFn = () => finish(false);
     const finish = ok => {
       if (finished) return;
       finished = true;
+      internalPause = true;
+      if (state.abortCurrent === abortFn) state.abortCurrent = null;
       clearTimeout(timer);
       clearInterval(poll);
       el.removeEventListener("ended", onEnd);
+      el.removeEventListener("pause", onExternalPause);
       const stopPos = el.currentTime;
       if (ok) Diag.noteClipEnd((stopPos - clip.e) * 1000);
+      const canPause = ok || myRun === state.runId || !state.playing;
       if (useWA) {
         const t = ctx.currentTime;
         env.gain.cancelScheduledValues(t);
         env.gain.setValueAtTime(env.gain.value, t);
         env.gain.linearRampToValueAtTime(0.0001, t + 0.008);
-        if (!ok) { el.pause(); resolve(false); return; }
-        setTimeout(() => { el.pause(); resolve(true); }, 10);
+        if (!ok) { if (canPause) el.pause(); resolve(false); return; }
+        setTimeout(() => { if (myRun === state.runId || !state.playing) el.pause(); resolve(true); }, 10);
       } else {
-        el.pause();
+        if (canPause) el.pause();
         resolve(ok);
       }
     };
     const onEnd = () => finish(true);
+    const onExternalPause = () => {
+      // Android / Bluetooth / Waze / incoming call revoked audio focus externally
+      if (finished || internalPause || el.ended || !el.paused || myRun !== state.runId || !state.playing) return;
+      finish(false);
+      pausePlayback(true);
+    };
+    state.abortCurrent = abortFn;
     el.addEventListener("ended", onEnd, { once: true });
+    el.addEventListener("pause", onExternalPause);
 
     const check = () => {
       if (myRun !== state.runId) return finish(false);
@@ -1133,9 +1236,11 @@ async function runPause(seconds, myRun, pauseStartVirtual) {
   return new Promise(resolve => {
     let done = false;
     let skipped = false;
+    const abortFn = () => fin(false);
     const fin = ok => {
       if (done) return;
       done = true;
+      if (state.abortCurrent === abortFn) state.abortCurrent = null;
       clearTimeout(to);
       clearInterval(iv);
       state.inPause = false;
@@ -1144,6 +1249,7 @@ async function runPause(seconds, myRun, pauseStartVirtual) {
       if (ok && !skipped) Diag.notePauseEnd((performance.now() - start) - totalMs);
       resolve(ok);
     };
+    state.abortCurrent = abortFn;
     state.skipPauseFn = () => { skipped = true; fin(true); };
     const to = setTimeout(() => fin(myRun === state.runId), totalMs);
     const iv = setInterval(() => {
@@ -1156,9 +1262,24 @@ async function runPause(seconds, myRun, pauseStartVirtual) {
   });
 }
 
+function sortManifests(list) {
+  return [...list].sort((a, b) => (a.kind + ":" + a.id).localeCompare(b.kind + ":" + b.id, undefined, { numeric: true }));
+}
+
+function abortActiveRun() {
+  if (state.abortCurrent) {
+    const fn = state.abortCurrent;
+    state.abortCurrent = null;
+    fn();
+  }
+}
+
 async function playLoop() {
   const myRun = ++state.runId;
+  abortActiveRun();
+  AudioEngine.stopChannels();
   state.playing = true;
+  state.interrupted = false;
   $("#btnPlay").textContent = "Pause";
   AudioEngine.startKeepAlive();
   Wake.sync();
@@ -1169,6 +1290,7 @@ async function playLoop() {
       const m = state.manifest;
       const blocks = state.prefs.blocks;
       if (m.kind === "interleaved" && state.subIdx >= blocks.length) state.subIdx = 0;
+      if (m.kind !== "interleaved" || state.subIdx === 0) state.unitStartedAt = performance.now();
 
       highlightCurrent();
       savePosition();
@@ -1206,9 +1328,25 @@ async function playLoop() {
       }
     }
     if (myRun === state.runId) {
+      const finishedId = state.manifest?.id;
       pausePlayback();
       setPhase("Finished", false);
       updateScrubber(state.timeline.total, true);
+      playChime();
+      // Hands-free Auto-next queue: advance to next cached item if enabled
+      if (state.prefs.autoNext && finishedId) {
+        const cached = sortManifests(await Store.listManifests());
+        const pos = cached.findIndex(x => x.id === finishedId);
+        if (pos >= 0 && pos + 1 < cached.length) {
+          const nxt = cached[pos + 1];
+          await openManifest(nxt, "");
+          if (!$("#btnPlay").disabled) {
+            state.idx = 0;
+            state.subIdx = 0;
+            playLoop();
+          }
+        }
+      }
     }
   } catch (err) {
     pausePlayback();
@@ -1216,18 +1354,58 @@ async function playLoop() {
   }
 }
 
-function pausePlayback() {
+function pausePlayback(interrupted = false) {
   state.runId++;
   state.playing = false;
+  abortActiveRun();
   state.inPause = false;
   state.skipPauseFn = null;
+  state.pausedAt = performance.now();
+  if (interrupted) {
+    state.interrupted = true;
+    state.subIdx = 0; // rewind to start of current unit/sentence for clean resume after nav/call
+  }
   $("#btnSkipPause").style.display = "none";
   AudioEngine.stopAll();
   Wake.sync();
   $("#btnPlay").textContent = "Play";
-  setPhase("Paused", false);
+  setPhase(interrupted ? "Interrupted" : "Paused", false);
+  if (interrupted) $("#msg").textContent = "Paused by system (call/nav) — resuming from start of unit.";
   savePosition();
   updateMediaSession();
+}
+
+function resumeOrPlay() {
+  if (!state.manifest || $("#btnPlay").disabled) return;
+  // Auto-rewind to start of current unit after an interruption or pause > 2.5 s
+  if (state.interrupted || (state.pausedAt && performance.now() - state.pausedAt > 2500)) {
+    state.subIdx = 0;
+  }
+  playLoop();
+}
+
+function smartPrev() {
+  if (!state.manifest) return;
+  const now = performance.now();
+  const pastStart = (state.manifest.kind === "interleaved" && state.subIdx > 0) || (now - state.unitStartedAt > 1800);
+  // Earbud 3-tap Left: 1st press replays current unit/step; 2nd press within 5 s goes to previous
+  if (pastStart && now - state.lastPrevAt > 5000) {
+    state.lastPrevAt = now;
+    jumpTo(state.idx, state.playing, 0);
+  } else {
+    state.lastPrevAt = now;
+    jumpTo(state.idx - 1, state.playing, 0);
+  }
+}
+
+function smartNext() {
+  if (!state.manifest) return;
+  // Earbud 3-tap Right: skips recall pause during a lesson, otherwise advances to next unit/step
+  if (state.inPause && state.skipPauseFn) {
+    state.skipPauseFn();
+    return;
+  }
+  jumpTo(state.idx + 1, state.playing, 0);
 }
 
 function jumpTo(newIdx, autoPlay = true, newSubIdx = 0) {
@@ -1358,7 +1536,9 @@ async function openManifest(manifest, baseUrl = "") {
   $("#interleavedCtrls").style.display = manifest.kind === "interleaved" ? "" : "none";
   $("#lessonCtrls").style.display = manifest.kind === "lesson" ? "" : "none";
 
+  AudioEngine.pruneChannels(Object.keys(manifest.sources || {}));
   const missing = [];
+  const missingPacks = new Set();
   for (const [k, info] of Object.entries(manifest.sources || {})) {
     let sourceRef = state.loadedBlobs[info.file] || await Store.getBlob(info.file);
     if (!sourceRef && info.url && baseUrl) {
@@ -1366,6 +1546,7 @@ async function openManifest(manifest, baseUrl = "") {
     }
     if (!sourceRef) {
       missing.push(`${k}: ${info.file}`);
+      if (info.pack) missingPacks.add(info.pack);
     } else {
       try {
         await AudioEngine.loadSource(k, sourceRef, info.gain_db || 0);
@@ -1381,7 +1562,8 @@ async function openManifest(manifest, baseUrl = "") {
   const missEl = $("#missingFiles");
   if (missing.length) {
     missEl.style.display = "";
-    missEl.textContent = `Missing audio files — pick them with "Import manifest + audio files": ${missing.join(", ")}`;
+    const packTip = missingPacks.size ? `Import ${[...missingPacks].join(", ")} first — ` : "";
+    missEl.textContent = `${packTip}missing audio: ${missing.join(", ")}`;
     $("#libDrawer").classList.remove("hidden");
   } else {
     missEl.style.display = "none";
@@ -1430,7 +1612,7 @@ async function refreshLibraries() {
   }
 
   // 2. IndexedDB cached manifests (with per-item Remove)
-  const cached = await Store.listManifests();
+  const cached = sortManifests(await Store.listManifests());
   const cbox = $("#cacheList");
   cbox.textContent = "";
   for (const m of cached) {
@@ -1453,7 +1635,16 @@ async function refreshLibraries() {
     wrap.append(b, del);
     cbox.append(wrap);
   }
-  $("#cacheSec").style.display = cached.length ? "" : "none";
+  const blobKeys = (await Store.listBlobKeys()).sort();
+  const sharedEl = $("#sharedHint");
+  const sharedBlobs = blobKeys.filter(k => !k.endsWith("_extras.opus"));
+  if (sharedBlobs.length) {
+    sharedEl.style.display = "";
+    sharedEl.textContent = `Cached audio files: ${sharedBlobs.join(", ")}`;
+  } else {
+    sharedEl.style.display = "none";
+  }
+  $("#cacheSec").style.display = (cached.length || sharedBlobs.length) ? "" : "none";
   await Store.updateStorageHint();
   return { serverItems, cached };
 }
@@ -1684,9 +1875,24 @@ function onPatternOrBlocksChanged(restartIfPlaying = true) {
   }
 }
 
+function refreshSavedPresetOptions() {
+  const grp = $("#savedPresetsGroup");
+  grp.textContent = "";
+  const names = Object.keys(state.prefs.savedPresets || {}).sort();
+  for (const name of names) {
+    const opt = document.createElement("option");
+    opt.value = "saved:" + name;
+    opt.textContent = name;
+    grp.append(opt);
+  }
+  grp.style.display = names.length ? "" : "none";
+}
+
 function syncControlsFromPrefs() {
   const p = state.prefs;
+  refreshSavedPresetOptions();
   $("#selPattern").value = p.preset;
+  $("#btnDelPreset").style.display = p.preset.startsWith("saved:") ? "" : "none";
   $("#selGap").value = String(p.gap);
   $("#selPauseScale").value = String(p.pauseScale);
   $("#selLessonSlow").value = String(p.lessonSlow);
@@ -1697,6 +1903,8 @@ function syncControlsFromPrefs() {
   $("#btnLevel").textContent = `Leveling: ${p.leveling ? "ON" : "OFF"}`;
   $("#btnWake").classList.toggle("on", !!p.wakeLock);
   $("#btnWake").textContent = `Wake lock: ${p.wakeLock ? "ON" : "OFF"}`;
+  $("#btnAutoNext").classList.toggle("on", p.autoNext !== false);
+  $("#btnAutoNext").textContent = `Auto-next: ${p.autoNext !== false ? "ON" : "OFF"}`;
   AudioEngine.direct = p.directAudio !== false;
   AudioEngine.setLeveling(p.leveling);
   Wake.sync();
@@ -1713,15 +1921,20 @@ $("#btnSettings").addEventListener("click", () => {
   $("#ctrlDrawer").classList.toggle("hidden");
   $("#libDrawer").classList.add("hidden");
 });
-$("#btnPlay").addEventListener("click", () => state.playing ? pausePlayback() : playLoop());
+$("#btnPlay").addEventListener("click", () => state.playing ? pausePlayback() : resumeOrPlay());
 $("#btnPrev").addEventListener("click", () => jumpTo(state.idx - 1, state.playing));
 $("#btnNext").addEventListener("click", () => jumpTo(state.idx + 1, state.playing));
-$("#btnReplay").addEventListener("click", () => { if (state.manifest) playLoop(); });
+$("#btnReplay").addEventListener("click", () => { if (state.manifest) jumpTo(state.idx, true, 0); });
 $("#btnLoop").addEventListener("click", () => {
   state.loopUnit = !state.loopUnit;
   $("#btnLoop").classList.toggle("on", state.loopUnit);
 });
 $("#btnSkipPause").addEventListener("click", () => { if (state.skipPauseFn) state.skipPauseFn(); });
+$("#btnAutoNext").addEventListener("click", () => {
+  state.prefs.autoNext = !(state.prefs.autoNext !== false);
+  syncControlsFromPrefs();
+  savePrefs();
+});
 
 $("#scrubber").addEventListener("input", e => {
   state.scrubbing = true;
@@ -1742,9 +1955,12 @@ $("#selPattern").addEventListener("change", e => {
   state.prefs.preset = val;
   if (val === "custom") {
     state.prefs.blocks = cloneBlocks(state.prefs.customBlocks?.length ? state.prefs.customBlocks : state.prefs.blocks);
+  } else if (val.startsWith("saved:") && state.prefs.savedPresets?.[val.slice(6)]) {
+    state.prefs.blocks = cloneBlocks(state.prefs.savedPresets[val.slice(6)]);
   } else {
     state.prefs.blocks = cloneBlocks(PRESETS[val] || PRESETS.nl_en_nl);
   }
+  $("#btnDelPreset").style.display = val.startsWith("saved:") ? "" : "none";
   state.subIdx = 0;
   onPatternOrBlocksChanged(true);
 });
@@ -1752,6 +1968,29 @@ $("#btnCustomize").addEventListener("click", () => {
   state.prefs.preset = "custom";
   state.prefs.customBlocks = cloneBlocks(state.prefs.blocks);
   $("#selPattern").value = "custom";
+  $("#btnDelPreset").style.display = "none";
+  onPatternOrBlocksChanged(false);
+});
+$("#btnSavePreset").addEventListener("click", () => {
+  const raw = prompt("Preset name (e.g. Driving, Deep drill):");
+  const name = (raw || "").trim().slice(0, 32);
+  if (!name) return;
+  state.prefs.savedPresets[name] = cloneBlocks(state.prefs.blocks);
+  state.prefs.preset = "saved:" + name;
+  refreshSavedPresetOptions();
+  $("#selPattern").value = state.prefs.preset;
+  $("#btnDelPreset").style.display = "";
+  onPatternOrBlocksChanged(false);
+});
+$("#btnDelPreset").addEventListener("click", () => {
+  if (!state.prefs.preset.startsWith("saved:")) return;
+  const name = state.prefs.preset.slice(6);
+  delete state.prefs.savedPresets[name];
+  state.prefs.preset = "custom";
+  state.prefs.customBlocks = cloneBlocks(state.prefs.blocks);
+  refreshSavedPresetOptions();
+  $("#selPattern").value = "custom";
+  $("#btnDelPreset").style.display = "none";
   onPatternOrBlocksChanged(false);
 });
 $("#btnAddNl").addEventListener("click", () => {
@@ -1914,20 +2153,12 @@ document.addEventListener("keydown", e => {
 
 if ("mediaSession" in navigator) {
   const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
-  set("play", () => { if (!state.playing && !$("#btnPlay").disabled) playLoop(); });
+  set("play", () => { if (!state.playing) resumeOrPlay(); });
   set("pause", () => pausePlayback());
-  set("previoustrack", () => jumpTo(state.idx - 1, state.playing));
-  set("nexttrack", () => jumpTo(state.idx + 1, state.playing));
-  set("seekbackward", () => { if (state.manifest) playLoop(); });
-  set("seekforward", () => {
-    if (state.skipPauseFn) { state.skipPauseFn(); return; }
-    if (!state.manifest) return;
-    if (state.manifest.kind === "interleaved" && state.subIdx + 1 < state.prefs.blocks.length) {
-      jumpTo(state.idx, state.playing, state.subIdx + 1);
-    } else {
-      jumpTo(state.idx + 1, state.playing, 0);
-    }
-  });
+  set("previoustrack", () => smartPrev());
+  set("nexttrack", () => smartNext());
+  set("seekbackward", () => smartPrev());
+  set("seekforward", () => smartNext());
   set("seekto", d => {
     if (typeof d.seekTime === "number") {
       const entry = findEntryAt(d.seekTime);

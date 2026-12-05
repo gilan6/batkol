@@ -45,7 +45,7 @@ build uses the GPU from WSL2, `docs/asr.md`). Setup and verification: `docs/setu
 | Code, docs, lesson specs (book-token ranges, no text) | this repo | yes |
 | Inputs: audiobooks, EPUBs, Pimsleur | `gdrive:batkol/` (read-only); paths in `batkol/sources_local.py` (git-ignored; template `sources_local.example.py`) | never |
 | State: indexes, stage caches, clip bank, repaired text | `~/work`, backed up to `gdrive:batkol-out/state/` | never |
-| Listening outputs (`.zip` bundles for interleaved chapters; tagged MP3s for lessons) | `gdrive:batkol-out/HP/{lessons,book1,book2}/`, `gdrive:batkol-out/50l/lessons/` | never |
+| Listening outputs (`.zip` bundles for interleaved chapters and lessons; `--mp3` optional) | `gdrive:batkol-out/HP/{lessons,book1,book2}/`, `gdrive:batkol-out/50l/lessons/` | never |
 | Offline PWA player (`batkol/pwa/`, hosted zero-data at `https://gilan6.github.io/batkol/`) and legacy MP3 viewer (`batkol/viewer.html`) | `gh-pages` branch (`scripts/deploy_pwa.sh`); `gdrive:batkol-out/viewer.html` | yes |
 | Listening tests, with their clip lists and instructions | `gdrive:batkol-out/HP/listening/` (a subfolder per experiment) | never |
 | Their metadata: sidecar JSON, TSV, reports, READMEs | `gdrive:batkol-out/HP/meta/` and `50l/meta/`, one folder per lesson or chapter | never |
@@ -75,21 +75,21 @@ See `docs/flow_v2.md` for the reasons, with data.
    onset cut) and unindexed sound.
 2. **Plan:** pairing (LaBSE), chunks, items as book-token ranges, schedule.
    Pure computation on indexes; no ASR.
-3. **Cut and render:** index lookups plus ffmpeg (`batkol/lesson.py`). Lessons continue in chapter
-   order. Reviews come from the learner state (`batkol/learner.py`, `~/work/learner/state.json`;
-   one lesson per day assumed). Lesson pauses are reaction time plus 1.3 × the narrator's length (no cap);
-   the first play of a new item or part is at 0.8×, pitch kept. Frames are Pimsleur's own prompts: "Hoe zegt
-   u?", "Probeer te zeggen" and "Zeg" in turn for "How do you say", "Luister en herhaal" (Pimsleur lessons
-   29–30, takes that passed a listening check), "Do you remember how to say" in English; a spec's
-   `"frames": "en"` keeps all three English (lessons 1–8 were built that way). The interleaved audiobook
-   (`batkol/interleaved.py`, `batkol/bundle.py`, `docs/virtual_player.md`) defaults to an uncompressed
-   `ZIP_STORED` bundle (`<name>.zip`: manifest JSON + original NL/EN `.opus`, no re-encoding, ~15 s) played
-   offline in `batkol/pwa/` (`https://gilan6.github.io/batkol/`), with full-chapter scrubbing, custom
-   speed/order blocks and text reveal; `--mp3` renders the legacy baked MP3 (NL 0.8× via `build.atempo`,
-   EN, NL). Levels (`batkol/build.py`): every source to -18 LUFS (MP3s: per-utterance trim + -1 dBFS limiter;
-   bundles: source gains in the manifest, balanced via `.volume` in Direct mode or WebAudio gain+limiter).
-   Baked MP3s (lessons, listening checks, `--mp3` chapters) carry timed text in ID3 (`batkol/subtitles.py`)
-   for `viewer.html` and synced-lyrics players.
+3. **Cut and pack:** index lookups (`batkol/lesson.py`, `batkol/interleaved.py`, `batkol/bundle.py`,
+   `docs/virtual_player.md`). Both interleaved chapters and lessons default to uncompressed `ZIP_STORED`
+   bundles (`<name>.zip`) played offline in `batkol/pwa/` (`https://gilan6.github.io/batkol/`), with
+   full-chapter/lesson scrubbing, hands-free earbud/interruption controls, custom speed/order blocks and
+   text reveal; `--mp3` renders legacy baked MP3s with ID3 timed text (`batkol/subtitles.py`, `viewer.html`).
+   Lessons continue in chapter order and reuse one shared `<ch>_sources.zip` (`nl`/`en` `.opus` + 183 KB
+   `frames.opus`), packing only TTS glosses, 10 ms-faded in-speech cuts and `atempo` 0.8× first-plays into
+   each ~500 KB `<lesson>.zip`. Reviews come from the learner state (`batkol/learner.py`,
+   `~/work/learner/state.json`; one lesson per day assumed). Lesson pauses are reaction time plus 1.3 × the
+   narrator's length (no cap); the first play of a new item or part is at 0.8×, pitch kept. Frames are
+   Pimsleur's own prompts: "Hoe zegt u?", "Probeer te zeggen" and "Zeg" in turn for "How do you say",
+   "Luister en herhaal" (Pimsleur lessons 29–30, takes that passed a listening check), "Do you remember how
+   to say" in English; a spec's `"frames": "en"` keeps all three English (lessons 1–8 were built that way).
+   Levels (`batkol/build.py`): every source to -18 LUFS (sprites & MP3s leveled with per-utterance trim +
+   -1 dBFS limiter; streamed chapter sources balanced via manifest gains).
 4. **QA:** listening verdicts (gate builds) and sampled re-transcription (measures the
    index, never gates), both in `~/work/bank/spans.jsonl` (`batkol/clipbank.py`).
 
@@ -121,8 +121,10 @@ uv run python -m batkol.index nl_ch01 en_ch01 pims_L01                 # (re)bui
 uv run python -m batkol.lesson view 7 12                                # pause chunks + book ranges for item selection
 # batkol/lessons/ch01_plan.json: DRAFT items for all of ch. 1 (A-W hand-picked; u012.* automatic and
 # unreviewed). Review a lesson's share before using it (batkol/plan.py; LaBSE vectors cached on Drive).
-uv run python -m batkol.lesson batkol/lessons/lesson03.json ~/work/lesson03  # build a lesson (records learner state)
+uv run python -m batkol.lesson batkol/lessons/lesson09.json ~/work/lesson09  # build lesson .zip bundle (records learner state; --mp3 for legacy MP3)
 uv run python -m batkol.lesson batkol/lessons/lesson05.json ~/work/lesson05_v2 --items 5 --no-record  # rebuild, state untouched
+uv run python -m batkol.bundle sources ch01 --out ~/work/bundles            # one-time shared chapter + frames pack for lessons
+uv run python -m batkol.bundle lesson lesson09                              # bundle an existing lesson sidecar
 bash scripts/publish.sh HP/lessons HP/meta/lessons/lesson03 ~/work/lesson03/*  # after writing its README.md there
 bash scripts/publish.sh HP/listening HP/listening ~/work/lesson03/listening/*  # its listening list
 uv run python -m batkol.subtitles lesson ~/work/lesson07_v2 ch01        # put the text into an older build's MP3

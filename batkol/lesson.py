@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import build, subtitles
+from . import build, bundle, subtitles
 from .clipbank import SpanBank, span_id
 from .index import LOW_SCORE, Index
 
@@ -513,7 +513,7 @@ def schedule(items, sents, frames, passage, k, combo=(), reviews=(), first_speed
 
 # ---- render (pure assembly) ----
 
-def render(src, timeline, out, name):
+def render(src, timeline, out, name, encode_mp3=True):
     files = {k: v.local for k, v in src.idx.items()}
     cache, by_src, heard = {}, {}, {}
     for c in timeline:
@@ -541,21 +541,27 @@ def render(src, timeline, out, name):
         if c.get("speed", 1.0) != 1.0 and (c["clip"]["id"], c["speed"]) not in cache:
             cache[(c["clip"]["id"], c["speed"])] = build.atempo(cache[c["clip"]["id"]], c["speed"])
     parts, pos, sidecar = [], 0, []
-    gap = np.zeros(int(GAP * build.OUT_SR), np.float32)
+    gap_n = int(GAP * build.OUT_SR)
+    gap = np.zeros(gap_n, np.float32) if encode_mp3 else None
     for c in timeline:
         if "silence" in c:
-            x = np.zeros(int(c["silence"] * build.OUT_SR), np.float32)
+            n = int(c["silence"] * build.OUT_SR)
+            if encode_mp3:
+                parts.append(np.zeros(n, np.float32))
+            pos += n
         else:
             cl, speed = c["clip"], c.get("speed", 1.0)
-            x = np.concatenate([cache[(cl["id"], speed) if speed != 1.0 else cl["id"]], gap])
+            clip_x = cache[(cl["id"], speed) if speed != 1.0 else cl["id"]]
             sidecar.append(dict(t=round(pos / build.OUT_SR, 2), kind=c["kind"], item=c["item"], source=cl["src"],
                                 clip_id=cl["id"], file=src.idx[cl["src"]].drive_path if cl["src"] in src.idx
                                 else "piper:" + cl["text"], start=cl.get("start"), end=cl.get("end"),
                                 risk=cl.get("risk", []), start_kind=cl.get("start_kind"),
                                 **({"speed": speed} if speed != 1.0 else {})))
-        parts.append(x)
-        pos += len(x)
-    build.encode_mp3(np.concatenate(parts), out / f"{name}.mp3")
+            if encode_mp3:
+                parts.append(np.concatenate([clip_x, gap]))
+            pos += len(clip_x) + gap_n
+    if encode_mp3:
+        build.encode_mp3(np.concatenate(parts), out / f"{name}.mp3")
     return sidecar, gains, pos / build.OUT_SR
 
 
@@ -669,9 +675,10 @@ def uncovered(src, learner, chapter):
     return gaps
 
 
-def main(spec_path, out, name=None, items_k=None, record=True):
+def main(spec_path, out, name=None, items_k=None, record=True, mp3=False):
     """items_k: exactly the first k candidate items, not as many as fit the spec's minutes.
-    record=False: no learner state and no listening-bank entries (rebuilding an earlier lesson)."""
+    record=False: no learner state and no listening-bank entries (rebuilding an earlier lesson).
+    mp3=False (default): pack a lightweight `<name>.zip` virtual-player bundle instead of baking an MP3."""
     from .learner import Learner
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -711,7 +718,7 @@ def main(spec_path, out, name=None, items_k=None, record=True):
                        defs={**defs_of(chapter, new_items, "item"), **defs_of(chapter, new_combos, "combo"),
                              **defs_of(chapter, new_sents, "sentence"),
                              **defs_of(chapter, [r for r in reviews if r["id"] in resplit], "item")})
-    sidecar, gains, secs = render(src, tl, out, name)
+    sidecar, gains, secs = render(src, tl, out, name, encode_mp3=mp3)
     rep = dict(lesson=name, chapter=chapter, day=day, items=[it["id"] for it in items[:k]],
                reviews=[r["id"] for r in reviews], recombinations=[c["id"] for c in new_combos + new_sents],
                minutes=round(secs / 60, 2), gains_db=gains,
@@ -722,8 +729,12 @@ def main(spec_path, out, name=None, items_k=None, record=True):
                uncovered=uncovered(src, learner, chapter),
                index_versions={kk: v.version for kk, v in src.idx.items()},
                first_play_speed=first_speed, recorded=record)
-    (out / f"{name}.json").write_text(json.dumps(dict(report=rep, timeline=sidecar), ensure_ascii=False, indent=1))
-    subtitles.tag(out / f"{name}.mp3", name, "lesson", subtitles.lesson_segments(sidecar, subtitles.Texts(chapter, src.idx)))
+    side_path = out / f"{name}.json"
+    side_path.write_text(json.dumps(dict(report=rep, timeline=sidecar), ensure_ascii=False, indent=1))
+    if mp3:
+        subtitles.tag(out / f"{name}.mp3", name, "lesson", subtitles.lesson_segments(sidecar, subtitles.Texts(chapter, src.idx)))
+    else:
+        rep["bundle"] = bundle.pack_lesson(side_path, out=out)
     rep["listen_check_clips"] = listen_check(src, tl, bank, out, name) if record else "skipped (--no-record)"
     print(json.dumps(rep, indent=1))
     return rep
@@ -761,8 +772,8 @@ if __name__ == "__main__":
             for lang in ("nl", "en"):
                 for i, r in enumerate(v[lang]):
                     print(f"  {lang}[{i}] {r['book']} {r['words']}w {r['secs']}s | {r['text']}")
-    else:  # python -m batkol.lesson SPEC OUT [NAME] [--items K] [--no-record]
+    else:  # python -m batkol.lesson SPEC OUT [NAME] [--items K] [--no-record] [--mp3]
         a = sys.argv[1:]
         k = int(a[a.index("--items") + 1]) if "--items" in a else None
         pos = [x for i, x in enumerate(a) if not x.startswith("--") and (i == 0 or a[i - 1] != "--items")]
-        main(*pos, items_k=k, record="--no-record" not in a)
+        main(*pos, items_k=k, record="--no-record" not in a, mp3="--mp3" in a)

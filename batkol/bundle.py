@@ -11,15 +11,21 @@ import json
 import mimetypes
 import re
 import subprocess
+import tempfile
+import wave
 import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import build, sources
+import numpy as np
+
+from . import build, sources, subtitles
 
 WORK = Path.home() / "work"
+SPRITE_PAD_S = 0.20  # silence between clips in opus sprites so codec frames never bleed across cuts
+FRAMES_DIR = WORK / "frames"
 PWA_DIR = Path(__file__).resolve().parent / "pwa"
 PWA_FILES = {"index.html", "manifest.webmanifest", "sw.js", "icon.svg", "icon-192.png", "icon-512.png"}
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
@@ -115,6 +121,310 @@ def pack_interleaved(chapter: str, units: list[dict], nl_local: Path | str, en_l
         "gain_en": gain_en,
         "seconds": round(virtual_seconds(units, speeds, gap), 1),
         "speeds": list(speeds),
+    }
+
+
+def _encode_opus_sprite(samples: np.ndarray, path: Path, bitrate: str = "32k") -> Path:
+    """Encode mono float32 audio (at build.OUT_SR) into a small VoIP Ogg Opus sprite."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".opus.tmp")
+    p = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(build.OUT_SR), "-ac", "1", "-i", "-",
+         "-c:a", "libopus", "-b:a", bitrate, "-application", "voip", "-f", "ogg", str(tmp)],
+        stdin=subprocess.PIPE,
+    )
+    for y in build.limited(samples):
+        p.stdin.write(y.astype(np.float32).tobytes())
+    p.stdin.close()
+    if p.wait():
+        raise subprocess.CalledProcessError(p.returncode, "ffmpeg")
+    tmp.replace(path)
+    return path
+
+
+def _level_clip(x: np.ndarray, gain_db: float) -> np.ndarray:
+    """Apply source gain plus per-utterance trim toward build.TARGET_LUFS (matches build.match_loudness)."""
+    y = x * np.float32(10 ** (gain_db / 20.0))
+    if len(y) >= build.OUT_SR // 2:
+        off = build.lufs(y) - build.TARGET_LUFS
+        if -60 < off + build.TARGET_LUFS and abs(off) > build.TRIM_DB:
+            y = y * np.float32(10 ** (-np.sign(off) * min(abs(off) - build.TRIM_DB, build.MAX_TRIM_DB) / 20.0))
+    return y
+
+
+def _tts_wav_path(file_field: str) -> Path:
+    text = file_field.split(":", 1)[-1]
+    slug = re.sub(r"\W+", "_", text.lower()).strip("_")
+    return WORK / "tts" / f"tts_{slug}.wav"
+
+
+def _load_wav_mono(path: Path) -> np.ndarray:
+    with wave.open(str(path)) as w:
+        raw = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768.0
+        fr = w.getframerate()
+    return np.interp(np.arange(0, len(raw), fr / build.OUT_SR), np.arange(len(raw)), raw).astype(np.float32)
+
+
+def ensure_frames_sprite(chapter: str = "ch01", rebuild: bool = False) -> tuple[Path, dict]:
+    """Build or load the shared Pimsleur prompt sprite (`~/work/frames/frames.opus` + `frames_map.json`).
+    Holds all passed Dutch prompt takes (L29-L30) and English frames (L01), pre-leveled to -18 LUFS."""
+    opus_path = FRAMES_DIR / "frames.opus"
+    map_path = FRAMES_DIR / "frames_map.json"
+    if not rebuild and opus_path.exists() and map_path.exists():
+        return opus_path, json.loads(map_path.read_text())
+
+    from . import lesson
+    from .clipbank import SpanBank
+
+    src = lesson.Sources(chapter)
+    bank = SpanBank(WORK / "bank/spans.jsonl")
+    # Collect both Dutch-prompt frames and English-only frames so any lesson (L01..L99) matches
+    all_clips: dict[str, dict] = {}
+    for dutch in (True, False):
+        for takes in lesson.find_frames(src, bank, dutch=dutch).values():
+            for c in takes:
+                if c["src"] != "tts":
+                    all_clips.setdefault(c["id"], c)
+
+    by_src: dict[str, list[tuple[str, np.ndarray]]] = {}
+    for cid in sorted(all_clips):
+        c = all_clips[cid]
+        x = build.clip(src.idx[c["src"]].local, c["start"], c["end"])
+        by_src.setdefault(c["src"], []).append((cid, x))
+
+    leveled: dict[str, np.ndarray] = {}
+    for s, items in by_src.items():
+        xs, _ = build.match_loudness([x for _, x in items])
+        for (cid, _), y in zip(items, xs):
+            leveled[cid] = y
+
+    pad = np.zeros(int(SPRITE_PAD_S * build.OUT_SR), np.float32)
+    parts: list[np.ndarray] = [pad]
+    pos = len(pad)
+    fmap: dict[str, list[float]] = {}
+    for cid in sorted(leveled):
+        y = leveled[cid]
+        st = round(pos / build.OUT_SR, 3)
+        en = round((pos + len(y)) / build.OUT_SR, 3)
+        fmap[cid] = [st, en]
+        parts.extend([y, pad])
+        pos += len(y) + len(pad)
+
+    _encode_opus_sprite(np.concatenate(parts), opus_path)
+    map_path.write_text(json.dumps(fmap, indent=1) + "\n")
+    return opus_path, fmap
+
+
+def pack_chapter_sources(chapter: str, out: Path, rebuild_frames: bool = False) -> dict:
+    """Pack a one-time shared audio pack `<chapter>_sources.zip` (NL + EN chapter opus + shared frames.opus)."""
+    src = sources.load(chapter)
+    nl_path, en_path = Path(src["nl"]["local"]), Path(src["en"]["local"])
+    frames_path, fmap = ensure_frames_sprite(chapter, rebuild=rebuild_frames)
+    out.mkdir(parents=True, exist_ok=True)
+    bpath = out / f"{chapter}_sources.zip"
+    tmp = bpath.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
+        for p in (nl_path, en_path, frames_path):
+            zf.write(p, arcname=p.name)
+    tmp.replace(bpath)
+    return {
+        "kind": "sources_pack",
+        "bundle": bpath.name,
+        "size_mb": round(bpath.stat().st_size / 1e6, 2),
+        "files": [nl_path.name, en_path.name, frames_path.name],
+        "frames_clips": len(fmap),
+    }
+
+
+def _is_in_speech(row: dict) -> bool:
+    if row.get("start_kind") == "onset":
+        return True
+    return any(r.startswith(("end_none", "end_short")) for r in row.get("risk", []))
+
+
+def pack_lesson(target: str | Path, out: Path | None = None, standalone: bool = False,
+                keep_loose: bool = False) -> dict:
+    """Pack a Pimsleur lesson sidecar into a lightweight `<name>.zip` virtual-player bundle.
+
+    Shared sources (`nl`, `en`, `frames.opus`) are referenced as `shared: true` (imported once via
+    `<chapter>_sources.zip`). Per-lesson `<name>_extras.opus` packs Piper TTS glosses, in-speech cuts
+    (10 ms faded cleanly), and slowed first-play clips (pre-stretched via `build.atempo` so they play
+    at native 1.0x in `Audio: Direct` with zero clicks).
+    """
+    p = Path(target).expanduser()
+    if p.is_file():
+        side = p
+    elif p.is_dir():
+        side = next(p.glob("*.json"))
+    else:
+        side = WORK / str(target) / f"{target}.json"
+    if not side.exists():
+        raise SystemExit(f"Missing lesson sidecar: {side}")
+
+    data = json.loads(side.read_text())
+    rep, timeline = data["report"], data["timeline"]
+    name = rep.get("lesson") or side.stem
+    chapter = rep.get("chapter", "ch01")
+    gains = rep.get("gains_db", {})
+    out = Path(out).expanduser() if out else side.parent
+    out.mkdir(parents=True, exist_ok=True)
+
+    src = sources.load(chapter)
+    nl_path, en_path = Path(src["nl"]["local"]), Path(src["en"]["local"])
+    frames_path, fmap = ensure_frames_sprite(chapter)
+    texts = subtitles.Texts(chapter)
+    segs = subtitles.lesson_segments(timeline, texts)
+
+    # Build per-lesson extras sprite: TTS + in-speech cuts + slowed first-plays (atempo) + unmapped frames
+    sprite_map: dict[tuple, tuple[float, float]] = {}
+    pad = np.zeros(int(SPRITE_PAD_S * build.OUT_SR), np.float32)
+    sprite_parts: list[np.ndarray] = [pad]
+    sprite_pos = len(pad)
+    used_shared_frames = False
+    counts = {"frames": 0, "tts": 0, "in_speech": 0, "slow_atempo": 0, "stream": 0}
+
+    clip_durs: list[float] = []
+    resolved: list[dict] = []
+
+    for row, seg in zip(timeline, segs):
+        skey = row["source"]
+        cid = row["clip_id"]
+        speed = float(row.get("speed", 1.0))
+        in_speech = skey in ("nl", "en") and _is_in_speech(row)
+
+        if skey.startswith("pims") and cid in fmap:
+            used_shared_frames = True
+            st, en = fmap[cid]
+            cdur = (en - st) / speed
+            resolved.append(dict(src="frames", s=st, e=en, speed=speed, baked=None, fi=0.01, fo=0.01))
+            clip_durs.append(cdur)
+            counts["frames"] += 1
+            continue
+
+        needs_extras = (skey == "tts") or skey.startswith("pims") or in_speech or (speed != 1.0)
+        if not needs_extras:
+            st, en = round(row["start"], 3), round(row["end"], 3)
+            resolved.append(dict(src=skey, s=st, e=en, speed=1.0, baked=None, fi=0.04, fo=0.04))
+            clip_durs.append(en - st)
+            counts["stream"] += 1
+            continue
+
+        ekey = (cid, round(speed, 3), in_speech)
+        if ekey not in sprite_map:
+            g_db = float(gains.get(skey, 0.0))
+            if skey == "tts":
+                wav = _tts_wav_path(row["file"])
+                if not wav.exists():
+                    raise SystemExit(f"Missing TTS wav: {wav}")
+                x = _level_clip(_load_wav_mono(wav), g_db)
+                counts["tts"] += 1
+            else:
+                local_path = nl_path if skey == "nl" else (en_path if skey == "en" else texts.index(skey).local)
+                fi = 0.01 if row.get("start_kind") == "onset" else build.FADE
+                fo = 0.01 if any(r.startswith(("end_none", "end_short")) for r in row.get("risk", [])) else build.FADE
+                x = _level_clip(build.clip(local_path, row["start"], row["end"], fade_in=fi, fade_out=fo), g_db)
+                if speed != 1.0:
+                    x = build.atempo(x, speed)
+                    counts["slow_atempo"] += 1
+                elif in_speech:
+                    counts["in_speech"] += 1
+            st = round(sprite_pos / build.OUT_SR, 3)
+            en = round((sprite_pos + len(x)) / build.OUT_SR, 3)
+            sprite_map[ekey] = (st, en)
+            sprite_parts.extend([x, pad])
+            sprite_pos += len(x) + len(pad)
+
+        st, en = sprite_map[ekey]
+        baked = speed if speed != 1.0 else None
+        resolved.append(dict(src="extras", s=st, e=en, speed=1.0, baked=baked, fi=0.01, fo=0.01))
+        clip_durs.append(en - st)
+
+    extras_name = f"{name}_extras.opus"
+    has_extras = bool(sprite_map)
+
+    steps = []
+    for i, (row, seg, res, cdur) in enumerate(zip(timeline, segs, resolved, clip_durs)):
+        pause = round(max(0.0, timeline[i + 1]["t"] - row["t"] - cdur), 2) if i + 1 < len(timeline) else 1.0
+        step = {
+            "src": res["src"],
+            "s": res["s"],
+            "e": res["e"],
+            "pause": pause,
+            "kind": row["kind"],
+            "lang": seg["lang"],
+            "text": seg["text"],
+        }
+        if row.get("item") is not None:
+            step["item"] = row["item"]
+        if res["baked"] is not None:
+            step["baked_speed"] = res["baked"]
+        elif res["speed"] != 1.0:
+            step["speed"] = res["speed"]
+        if res["fi"] != 0.04:
+            step["fi"] = res["fi"]
+        if res["fo"] != 0.04:
+            step["fo"] = res["fo"]
+        steps.append(step)
+
+    pack_hint = f"{chapter}_sources.zip"
+    manifest_sources: dict[str, dict] = {
+        "nl": {"file": nl_path.name, "url": f"audio/{nl_path.name}", "gain_db": float(gains.get("nl", 0.0)),
+               "shared": True, "pack": pack_hint},
+        "en": {"file": en_path.name, "url": f"audio/{en_path.name}", "gain_db": float(gains.get("en", 0.0)),
+               "shared": True, "pack": pack_hint},
+    }
+    if used_shared_frames:
+        manifest_sources["frames"] = {
+            "file": frames_path.name, "url": f"audio/{frames_path.name}", "gain_db": 0.0,
+            "shared": True, "pack": pack_hint,
+        }
+    if has_extras:
+        manifest_sources["extras"] = {
+            "file": extras_name, "url": f"audio/{extras_name}", "gain_db": 0.0,
+            "shared": False,
+        }
+
+    manifest = {
+        "v": 1,
+        "id": name,
+        "title": f"{name} ({chapter}, day {rep.get('day', '?')})",
+        "kind": "lesson",
+        "chapter": chapter,
+        "sources": manifest_sources,
+        "defaults": {
+            "pause_scale": 1.0,
+            "first_speed": rep.get("first_play_speed", 0.8),
+        },
+        "steps": steps,
+    }
+
+    bname = f"{name}_full.zip" if standalone else f"{name}.zip"
+    with tempfile.TemporaryDirectory() as td:
+        extras_path = (out / extras_name) if keep_loose else (Path(td) / extras_name)
+        if has_extras:
+            _encode_opus_sprite(np.concatenate(sprite_parts), extras_path)
+        extras_kb = round(extras_path.stat().st_size / 1024, 1) if has_extras else 0.0
+        if keep_loose:
+            (out / f"{name}_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")))
+        bundle_audio: list[tuple[str, Path]] = []
+        if has_extras:
+            bundle_audio.append((extras_name, extras_path))
+        if standalone:
+            bundle_audio += [(nl_path.name, nl_path), (en_path.name, en_path)]
+            if used_shared_frames:
+                bundle_audio.append((frames_path.name, frames_path))
+        bpath = write_bundle(out / bname, manifest, f"{name}_manifest.json", bundle_audio)
+
+    total_sec = sum((s["e"] - s["s"]) / s.get("speed", 1.0) + s["pause"] for s in steps)
+    return {
+        "kind": "lesson_bundle",
+        "bundle": bpath.name,
+        "size_kb": round(bpath.stat().st_size / 1024, 1),
+        "extras_kb": extras_kb,
+        "steps": len(steps),
+        "minutes": round(total_sec / 60, 2),
+        "counts": counts,
+        "shared_pack": pack_hint,
     }
 
 
@@ -226,6 +536,16 @@ def main():
     p_int.add_argument("--name")
     p_int.add_argument("--out", help="output directory (default ~/work/<chapter>/interleaved)")
 
+    p_src = sub.add_parser("sources", help="Pack shared <chapter>_sources.zip (NL + EN chapter opus + frames.opus)")
+    p_src.add_argument("chapter")
+    p_src.add_argument("--out", default=str(WORK / "bundles"))
+    p_src.add_argument("--rebuild-frames", action="store_true")
+
+    p_les = sub.add_parser("lesson", help="Pack a lesson sidecar into <name>.zip (reuses <chapter>_sources.zip)")
+    p_les.add_argument("lesson", help="Lesson name (e.g. lesson09) or path to dir / json")
+    p_les.add_argument("--out", help="output directory (default alongside the lesson sidecar)")
+    p_les.add_argument("--standalone", action="store_true", help="Include shared NL/EN/frames inside the zip")
+
     p_srv = sub.add_parser("serve", help="Serve batkol/pwa/ + a data directory with HTTP Range support")
     p_srv.add_argument("--dir", default=str(WORK))
     p_srv.add_argument("--port", type=int, default=8765)
@@ -239,6 +559,12 @@ def main():
         src = sources.load(a.chapter)
         out.mkdir(parents=True, exist_ok=True)
         stats = pack_interleaved(a.chapter, units, src["nl"]["local"], src["en"]["local"], out, name)
+        print(json.dumps(stats, indent=1))
+    elif a.cmd == "sources":
+        stats = pack_chapter_sources(a.chapter, Path(a.out).expanduser(), rebuild_frames=a.rebuild_frames)
+        print(json.dumps(stats, indent=1))
+    elif a.cmd == "lesson":
+        stats = pack_lesson(a.lesson, Path(a.out).expanduser() if a.out else None, standalone=a.standalone)
         print(json.dumps(stats, indent=1))
     else:
         serve(Path(a.dir).expanduser(), a.port, a.lan)

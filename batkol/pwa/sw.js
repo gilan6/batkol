@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "batkol-vp-v4";
+const CACHE = "batkol-vp-v6";
 const SHELL = [
   "./",
   "./index.html",
