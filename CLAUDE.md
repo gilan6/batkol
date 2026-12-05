@@ -78,7 +78,10 @@ See `docs/flow_v2.md` for the reasons, with data.
 3. **Cut and render:** index lookups plus ffmpeg (`batkol/lesson.py`). Lessons continue in chapter
    order. Reviews come from the learner state (`batkol/learner.py`, `~/work/learner/state.json`;
    one lesson per day assumed). Lesson pauses are reaction time plus 1.3 × the narrator's length (no cap);
-   the first play of a new item or part is at 0.8×, pitch kept. The interleaved audiobook (`batkol/interleaved.py`) plays each unit
+   the first play of a new item or part is at 0.8×, pitch kept. Frames are Pimsleur's own prompts: "Hoe zegt
+   u?", "Probeer te zeggen" and "Zeg" in turn for "How do you say", "Luister en herhaal" (Pimsleur lessons
+   29–30, takes that passed a listening check), "Do you remember how to say" in English; a spec's
+   `"frames": "en"` keeps all three English (lessons 1–8 were built that way). The interleaved audiobook (`batkol/interleaved.py`) plays each unit
    NL slowed to 0.8× with the pitch kept (`build.atempo`), then EN, then NL at normal speed.
    Levels (`batkol/build.py`): every source to -18 LUFS; an utterance more than 3 dB off is pulled
    back (by at most 6 dB); a -1 dBFS look-ahead limiter on the final mix.

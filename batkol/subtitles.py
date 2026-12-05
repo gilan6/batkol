@@ -25,6 +25,8 @@ from .textnorm import WORD, fold
 
 FRAMES = {"how do you say": "How do you say:", "listen and repeat": "Listen and repeat.",
           "do you remember how to say": "Do you remember how to say:"}  # as batkol.lesson
+FRAMES_NL = {"hoe zegt u": "Hoe zegt u?", "probeer te zeggen": "Probeer te zeggen:", "zeg": "Zeg:",
+             "luister en herhaal": "Luister en herhaal."}  # batkol.lesson.FRAMES_NL, as shown
 
 
 def token_spans(text, lang):
@@ -76,9 +78,10 @@ class Texts:
         self.chapter, self.idx, self.books = chapter, dict(idx or {}), {}
 
     def index(self, source):
-        if source not in self.idx:
+        if source not in self.idx:  # pims: Pimsleur lesson 1; pims29: lesson 29; else <lang>_<chapter>
             from .index import Index
-            self.idx[source] = Index("pims_L01" if source == "pims" else f"{source}_{self.chapter}")
+            key = (f"pims_L{source[4:] or '01'}" if source.startswith("pims") else f"{source}_{self.chapter}")
+            self.idx[source] = Index(key)
         return self.idx[source]
 
     def book(self, lang):
@@ -90,17 +93,20 @@ class Texts:
         if source == "tts":
             return (file or "").split(":", 1)[-1]
         ws = [w for w in self.index(source).words if w["s"] >= start - 0.03 and w["e"] <= end + 0.03]
-        if source == "pims":
+        if source.startswith("pims"):
             heard = " ".join(w["tok"] for w in ws)
-            return next((t for p, t in FRAMES.items() if p in heard), heard.capitalize())
+            return FRAMES_NL.get(heard) or next((t for p, t in FRAMES.items() if p in heard), heard.capitalize())
         bi = [w["book_i"] for w in ws if w.get("book_i") is not None]
         return self.book(source).text(min(bi), max(bi)) if bi else " ".join(w["tok"] for w in ws)
 
 
 def lesson_segments(timeline, texts):
-    return [dict(t=round(r["t"], 2), kind=r["kind"], lang="nl" if r["source"] == "nl" else "en",
-                 item=r.get("item"), text=texts.clip(r["source"], r.get("start"), r.get("end"), r.get("file")))
-            for r in timeline]
+    out = []
+    for r in timeline:
+        text = texts.clip(r["source"], r.get("start"), r.get("end"), r.get("file"))
+        lang = "nl" if r["source"] == "nl" or text in FRAMES_NL.values() else "en"
+        out.append(dict(t=round(r["t"], 2), kind=r["kind"], lang=lang, item=r.get("item"), text=text))
+    return out
 
 
 def check_segments(rows, texts):

@@ -5,7 +5,8 @@ from `batkol.index` (one pass per source). Items are book-token ranges, which
 stay valid when the audio is reprocessed.
 
 Per item: Pimsleur frame + EN cue -> pause (say it in Dutch) -> NL narrator ->
-pause (repeat); long items get backward buildup (suffixes of the narrator's
+pause (repeat). Frames are Pimsleur's own prompts: Dutch ones from its lessons 29-30 in turn
+(FRAMES_NL), "Do you remember how to say" in English; long items get backward buildup (suffixes of the narrator's
 phrase); recalls at +5 s, +25 s, +2 min, +10 min; recombination of adjacent
 taught items; passage at start and end.
 Pauses scale with the narrator's clip: reaction time plus PACE x its length, no upper
@@ -14,6 +15,7 @@ limit. The first play of a new item or part is slowed (FIRST_SPEED, pitch kept).
 Clip gating uses index risks (cut not in a pause, unreliable edge-word
 alignment) and the user's listening verdicts (clip bank); builds never run ASR.
 """
+import itertools
 import json
 import re
 import sys
@@ -46,6 +48,11 @@ GOOD_ONSET = set("pbtdkgfvszhc")
 OKAY_ONSET = set("mnlrwj")
 FRAMES = {"how": "how do you say", "repeat": "listen and repeat", "remember": "do you remember how to say"}
 FALLBACK = {"how": "How do you say:", "repeat": "Listen and repeat.", "remember": "Do you remember how to say:"}
+# Pimsleur's own Dutch prompts (Dutch I, lessons 29-30; the user, 2026-11-25): each use of a frame takes its next
+# take, the phrases interleaved; only takes a listener passed (span bank). "remember" stays English. A spec's
+# "frames": "en" keeps all three English (to rebuild an earlier lesson as it was).
+FRAMES_NL = {"how": ["hoe zegt u", "probeer te zeggen", "zeg"], "repeat": ["luister en herhaal"]}
+PIMS_NL = {"pims29": "pims_L29", "pims30": "pims_L30"}  # source -> index
 VOICE = WORK / "tts/en_GB-alan-medium.onnx"
 
 
@@ -67,6 +74,7 @@ class Sources:
     def __init__(self, chapter="ch01"):
         self.chapter = chapter
         self.idx = {"nl": Index(f"nl_{chapter}"), "en": Index(f"en_{chapter}"), "pims": Index("pims_L01")}
+        self.idx.update({k: Index(v) for k, v in PIMS_NL.items() if (WORK / "index" / f"{v}.json").exists()})
         self.units = json.loads((WORK / chapter / "units.json").read_text())
         self.nl_word = {w["book_i"]: i for i, w in enumerate(self.idx["nl"].words) if w.get("book_i") is not None}
         self.en_words = {}
@@ -262,8 +270,10 @@ def resolve(src, spec):
     return items, sents
 
 
-def find_frames(src):
-    """Cleanest standalone take of each frame phrase in the Pimsleur index."""
+def find_frames(src, bank=None, dutch=True):
+    """The takes of each frame, played in turn. English: the cleanest standalone take in Pimsleur lesson 1.
+    Dutch (FRAMES_NL, replacing English where found): every take of each phrase that a listener passed,
+    the phrases interleaved."""
     p_idx = src.idx["pims"]
     w = [x["tok"] for x in p_idx.words]
     found = {}
@@ -281,8 +291,33 @@ def find_frames(src):
             if best is None or score > best[0]:
                 best = (score, i, j)
         if best:
-            found[key] = src.clip("pims", best[1], best[2])
+            found[key] = [src.clip("pims", best[1], best[2])]
+    for key, phrases in (FRAMES_NL.items() if dutch and bank is not None else ()):
+        per = []
+        for phrase in phrases:
+            p, takes = phrase.split(), []
+            for s in (s for s in PIMS_NL if s in src.idx):
+                ws = [x["tok"] for x in src.idx[s].words]
+                for i in range(len(ws) - len(p) + 1):
+                    if ws[i:i + len(p)] == p:
+                        c = src.clip(s, i, i + len(p) - 1)
+                        if bank.verdict(c["id"]) == "pass":
+                            takes.append(c)
+            per.append(takes)
+        mixed = [c for group in itertools.zip_longest(*per) for c in group if c]
+        if mixed:
+            found[key] = mixed
     return found
+
+
+class Rotation:
+    """Each use of a frame takes its next take; a new schedule starts again from the first."""
+
+    def __init__(self, frames):
+        self.cycles = {k: itertools.cycle(v) for k, v in frames.items()}
+
+    def __getitem__(self, k):
+        return next(self.cycles[k])
 
 
 def tts(text):
@@ -320,9 +355,8 @@ def gate(src, bank, items, sents, frames):
             dropped.append((it["id"], "pieces", before - len(it["pieces"])))
         kept.append(it)
     for k in FALLBACK:
-        f = frames.get(k)
-        if f is None or severe(f) or bank.verdict(f["id"]) == "fail":
-            frames[k] = tts(FALLBACK[k])
+        ok = [f for f in frames.get(k, []) if not severe(f) and bank.verdict(f["id"]) != "fail"]
+        frames[k] = ok or [tts(FALLBACK[k])]
     return ([i for i in kept if any(i is x for x in items)], [i for i in kept if any(i is x for x in sents)],
             dropped)
 
@@ -424,6 +458,7 @@ def schedule(items, sents, frames, passage, k, combo=(), reviews=(), first_speed
     reviews (items from earlier lessons): recalled right after the opening
     passage and again ~10 min later. Long material (with parts, or longer than
     LONG_*) is recalled repeat-only; parts are recalled with their cues."""
+    frames = Rotation(frames)
     chosen = items[:k]
     ids = {it["id"] for it in chosen}
     complete = {it["unit"] for it in chosen if all(o in chosen for o in items if o["unit"] == it["unit"])}
@@ -647,7 +682,7 @@ def main(spec_path, out, name=None, items_k=None, record=True):
     bank = SpanBank(WORK / "bank/spans.jsonl")
     learner = Learner()
     items, sents = resolve(src, spec)
-    frames = find_frames(src)
+    frames = find_frames(src, bank, dutch=spec.get("frames", "nl") == "nl")
     items, sents, dropped = gate(src, bank, items, sents, frames)
     resplit = spec.get("resplit", {})
     reviews, _, r_dropped = gate(src, bank, resolve_reviews(src, learner, day, chapter, resplit), [], frames)
@@ -680,7 +715,8 @@ def main(spec_path, out, name=None, items_k=None, record=True):
     rep = dict(lesson=name, chapter=chapter, day=day, items=[it["id"] for it in items[:k]],
                reviews=[r["id"] for r in reviews], recombinations=[c["id"] for c in new_combos + new_sents],
                minutes=round(secs / 60, 2), gains_db=gains,
-               coverage_s=coverage(tl), frames={kk: v["src"] for kk, v in frames.items()}, dropped=dropped,
+               coverage_s=coverage(tl), frames={kk: f"{len(v)} × {'/'.join(sorted({c['src'] for c in v}))}"
+                                                for kk, v in frames.items()}, dropped=dropped,
                en_cues_tts=sorted({c["item"] for c in tl if c.get("kind") == "en_cue" and c["clip"]["src"] == "tts"}),
                parts={it["id"]: len(it["parts"]) for it in items[:k] + reviews if it.get("parts")},
                uncovered=uncovered(src, learner, chapter),
