@@ -1,0 +1,1984 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f6f55">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<title>Batkol Virtual Player</title>
+<style>
+:root {
+  --bg: #fbfaf7; --panel: #f3f0e8; --fg: #1f1e1b; --muted: #6d6b65; --line: #e4e1d9;
+  --chip: #efece4; --cur: #fff0bf; --cur-edge: #c9961a; --accent: #2f6f55;
+  --accent-soft: #e4f1eb; --btn: #ffffff; --warn: #9a4b10; --star: #d4940a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151513; --panel: #1d1c19; --fg: #ebe9e3; --muted: #9b998f; --line: #2d2c28;
+    --chip: #25241f; --cur: #3a3120; --cur-edge: #e0b34a; --accent: #7cc7a2;
+    --accent-soft: #1e3329; --btn: #1f1e1b; --warn: #f0a45e; --star: #f2be42;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+body { font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, select {
+  font: inherit; color: var(--fg); background: var(--btn);
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+}
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+header {
+  position: sticky; top: 0; z-index: 5; background: var(--bg);
+  border-bottom: 1px solid var(--line); padding: 10px 14px 8px;
+}
+.top-row { display: flex; align-items: center; gap: 8px; }
+#title {
+  flex: 1; min-width: 0; font-size: 15px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.small-btn { padding: 6px 10px; font-size: 14px; flex: none; }
+.transport { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.transport button { padding: 7px 11px; font-size: 14px; }
+#btnPlay { flex: 1; max-width: 140px; padding: 8px 14px; font-size: 15px; }
+.status-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px;
+  font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.status-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.phase-pill {
+  padding: 1px 7px; border-radius: 99px; background: var(--chip); color: var(--fg);
+  font-weight: 600; font-size: 12px; white-space: nowrap;
+}
+.phase-pill.pause { background: var(--accent-soft); color: var(--accent); }
+.scrubber-row { display: flex; align-items: center; margin-top: 4px; }
+#scrubber {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 22px; margin: 0;
+  background: transparent; cursor: pointer; touch-action: none;
+}
+#scrubber:disabled { opacity: 0.45; cursor: default; }
+#scrubber::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 99px;
+  background: linear-gradient(to right, var(--accent) var(--pct, 0%), var(--line) var(--pct, 0%));
+}
+#scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -5px;
+  border-radius: 50%; background: var(--accent); border: 2px solid var(--bg);
+  box-shadow: 0 1px 3px rgba(0,0,0,.25);
+}
+#scrubber::-moz-range-track {
+  height: 6px; border-radius: 99px; background: var(--line);
+}
+#scrubber::-moz-range-progress {
+  height: 6px; border-radius: 99px; background: var(--accent);
+}
+#scrubber::-moz-range-thumb {
+  width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg);
+}
+.blocks-wrap { width: 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.blocks-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.block-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--btn);
+  user-select: none; transition: transform 100ms, border-color 100ms, opacity 100ms;
+}
+.block-chip.nl { border-color: var(--accent); background: var(--accent-soft); }
+.block-chip.en { border-color: var(--cur-edge); background: var(--cur); }
+.block-chip.custom { cursor: grab; touch-action: none; }
+.block-chip.custom:active { cursor: grabbing; }
+.block-chip.placeholder {
+  border-style: dashed; border-width: 2px; background: transparent; opacity: 0.55;
+}
+.block-chip.placeholder > * { visibility: hidden; }
+.block-ghost {
+  position: fixed; z-index: 999; pointer-events: none; margin: 0;
+  transform: scale(1.05); box-shadow: 0 8px 22px rgba(0,0,0,.24);
+  opacity: 0.96; will-change: left, top;
+}
+.block-handle {
+  padding: 2px 2px; color: var(--muted); font-weight: 700; font-size: 14px;
+  line-height: 1; pointer-events: none;
+}
+.block-lang {
+  border: 0; background: transparent; padding: 2px 4px; font-weight: 700; font-size: 13px;
+  border-radius: 5px;
+}
+.block-chip.nl .block-lang { color: var(--accent); }
+.block-chip.en .block-lang { color: var(--fg); }
+.block-chip select {
+  padding: 2px 4px; font-size: 12px; border-radius: 6px; background: var(--btn);
+}
+.block-mini {
+  border: 0; background: transparent; padding: 2px 4px; font-size: 13px; color: var(--muted);
+  line-height: 1; border-radius: 4px;
+}
+.block-mini:hover:not(:disabled) { background: var(--chip); color: var(--fg); }
+.block-arrow { color: var(--muted); font-size: 12px; user-select: none; }
+.block-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.block-actions button { padding: 4px 9px; font-size: 12px; font-weight: 600; }
+.drawer {
+  margin-top: 8px; padding: 10px 12px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px; font-size: 14px;
+}
+.drawer.hidden { display: none; }
+.ctrl-grid { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.ctrl-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ctrl-group label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.ctrl-group select, .ctrl-group button { padding: 4px 8px; font-size: 13px; }
+.lib-section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.lib-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.lib-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.lib-item-wrap { display: inline-flex; align-items: stretch; }
+.lib-item { padding: 6px 10px; font-size: 13px; text-align: left; }
+.lib-item-wrap .lib-item { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.lib-del {
+  padding: 4px 8px; font-size: 13px; color: var(--muted);
+  border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0;
+}
+.lib-del:hover { color: var(--warn); }
+.drawer.drag-over { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.diag-row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-top: 8px; border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.diag-row button { padding: 3px 8px; font-size: 12px; flex: none; }
+.pick {
+  position: relative; overflow: hidden; display: inline-block; padding: 6px 11px; border-radius: 8px;
+  background: var(--accent); color: var(--bg); font-weight: 600; font-size: 13px; cursor: pointer;
+}
+.pick-sub {
+  position: relative; overflow: hidden; display: inline-block; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--btn);
+  cursor: pointer; font-size: 14px;
+}
+.pick input, .pick-sub input {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+}
+.hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+.hint.warn { color: var(--warn); }
+#msg { padding: 12px 16px 0; margin: 0; color: var(--muted); font-size: 14px; }
+#msg:empty { display: none; }
+main { padding: 6px 0 45vh; }
+.card {
+  display: grid; grid-template-columns: auto 1fr auto; column-gap: 10px; row-gap: 3px;
+  padding: 10px 14px; border-left: 4px solid transparent; cursor: pointer;
+}
+.card + .card { border-top: 1px solid var(--line); }
+.card.cur { background: var(--cur); border-left-color: var(--cur-edge); }
+.idx { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 3px; min-width: 28px; }
+.body { min-width: 0; overflow-wrap: anywhere; }
+.nl-line { font-weight: 600; }
+.en-line { font-style: italic; color: var(--muted); margin-top: 3px; font-size: 15px; }
+.card.cur .en-line { color: var(--fg); opacity: 0.85; }
+.kind {
+  display: inline-block; margin-bottom: 2px; padding: 0 6px; border-radius: 4px;
+  background: var(--chip); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .03em;
+}
+.card.frame .nl-line, .card.frame .en-line { font-size: 14px; font-weight: 400; font-style: normal; color: var(--muted); }
+.card.en-only .nl-line { font-weight: 400; font-style: italic; }
+.meta-col { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.star-btn {
+  border: 0; background: transparent; padding: 2px 4px; font-size: 16px; color: var(--muted);
+  line-height: 1;
+}
+.star-btn.marked { color: var(--star); }
+.pause-tag { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.blurred { filter: blur(6px); user-select: none; transition: filter 120ms; }
+.card.peek .blurred { filter: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top-row">
+    <button id="btnLib" class="small-btn primary">Library</button>
+    <div id="title">No manifest loaded</div>
+    <button id="btnSettings" class="small-btn">Controls</button>
+  </div>
+  <div class="transport">
+    <button id="btnPrev" title="Previous (ArrowUp)" disabled>Prev</button>
+    <button id="btnPlay" class="primary" title="Play / Pause (Space)" disabled>Play</button>
+    <button id="btnNext" title="Next (ArrowDown)" disabled>Next</button>
+    <button id="btnReplay" title="Replay current clip (R)" disabled>Replay</button>
+    <button id="btnLoop" title="Loop current unit/step (L)">Loop</button>
+    <button id="btnSkipPause" title="Skip silence pause (ArrowRight)" style="display:none">Skip pause</button>
+  </div>
+  <div class="status-row">
+    <div class="status-left">
+      <span id="phasePill" class="phase-pill">Idle</span>
+      <span id="posText">0 / 0</span>
+    </div>
+    <span id="timeText">0:00 / 0:00</span>
+  </div>
+  <div class="scrubber-row">
+    <input id="scrubber" type="range" min="0" max="0" step="0.1" value="0" aria-label="Chapter progress" disabled>
+  </div>
+
+  <!-- Library & Import Drawer -->
+  <div id="libDrawer" class="drawer">
+    <div id="serverSec" class="lib-section" style="display:none">
+      <strong>Server catalog</strong>
+      <div id="serverList" class="lib-list"></div>
+    </div>
+    <div id="cacheSec" class="lib-section" style="display:none">
+      <strong>Cached offline (IndexedDB)</strong>
+      <div id="cacheList" class="lib-list"></div>
+    </div>
+    <div class="lib-section">
+      <div class="ctrl-grid">
+        <label class="pick">Import .zip bundle or files
+          <input id="fileInput" type="file" multiple>
+        </label>
+        <button id="btnExportState" class="small-btn">Export state</button>
+        <label class="pick-sub">Import state
+          <input id="stateInput" type="file">
+        </label>
+        <button id="btnClearCache" class="small-btn">Clear cache</button>
+      </div>
+      <p id="importStatus" class="hint" style="display:none"></p>
+      <p id="storageHint" class="hint"></p>
+      <p id="missingFiles" class="hint warn" style="display:none"></p>
+    </div>
+  </div>
+
+  <!-- Playback Controls Drawer -->
+  <div id="ctrlDrawer" class="drawer hidden">
+    <div class="ctrl-grid">
+      <div id="interleavedCtrls" class="ctrl-grid" style="width:100%">
+        <div class="ctrl-group">
+          <label for="selPattern">Pattern</label>
+          <select id="selPattern">
+            <option value="nl_en_nl">NL(slow) → EN → NL</option>
+            <option value="nl_en">NL(slow) → EN</option>
+            <option value="en_nl">EN → NL</option>
+            <option value="nl_nl">NL(slow) → NL</option>
+            <option value="nl_only">NL only</option>
+            <option value="custom">Custom (blocks)</option>
+          </select>
+          <button id="btnCustomize" title="Edit, reorder, add or delete blocks">Customize</button>
+        </div>
+        <div class="ctrl-group">
+          <label for="selGap">Gap</label>
+          <select id="selGap">
+            <option value="0.5">0.5s</option>
+            <option value="0.8">0.8s</option>
+            <option value="1">1.0s</option>
+            <option value="1.5">1.5s</option>
+            <option value="2">2.0s</option>
+          </select>
+        </div>
+        <div class="blocks-wrap">
+          <div id="blocksList" class="blocks-list"></div>
+          <div id="blockActions" class="block-actions" style="display:none">
+            <button id="btnAddNl">+ NL</button>
+            <button id="btnAddEn">+ EN</button>
+            <span class="hint" style="margin:0">Drag any block to reorder (before first / after last works); tap NL/EN to flip.</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="lessonCtrls" class="ctrl-grid" style="display:none">
+        <div class="ctrl-group">
+          <label for="selPauseScale">Pause scale</label>
+          <select id="selPauseScale">
+            <option value="0.5">0.5×</option>
+            <option value="0.75">0.75×</option>
+            <option value="1">1.0×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <label for="selLessonSlow">Slow speed</label>
+          <select id="selLessonSlow">
+            <option value="0.75">0.75×</option>
+            <option value="0.8">0.8×</option>
+            <option value="0.9">0.9×</option>
+            <option value="1">1.0×</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label for="selText">Text</label>
+        <select id="selText">
+          <option value="all">Show all</option>
+          <option value="hide_nl">Hide NL</option>
+          <option value="hide_en">Hide EN</option>
+          <option value="hide_both">Hide both (tap)</option>
+        </select>
+      </div>
+      <div class="ctrl-group">
+        <button id="btnDirect" class="on" title="Direct native &lt;audio&gt; (bypasses Web Audio bridge to prevent slow-play clicks)">Audio: Direct</button>
+        <button id="btnLevel" class="on" title="Balance NL/EN loudness (attenuates louder track in Direct mode; full LUFS + limiter in WebAudio mode)">Leveling: ON</button>
+        <button id="btnWake" title="Keep screen awake while reading along (OFF for pocket listening)">Wake lock: OFF</button>
+      </div>
+      <div class="diag-row">
+        <span id="diagText">Diagnostics: 0 clips (0 screen-off) · max overshoot 0 ms · max pause drift 0 ms · slow seeks 0</span>
+        <button id="btnDiagReset" type="button">Reset</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<p id="msg">Pick a chapter/lesson from the Library or import a manifest + source audio files.</p>
+<main id="list"></main>
+
+<script>
+"use strict";
+
+const $ = s => document.querySelector(s);
+const LABEL = {
+  passage: "Listen", en_cue: "English", nl_target: "Dutch",
+  repeat_only: "Repeat", buildup: "Buildup", frame: "Prompt"
+};
+
+// ---------------- Persistent storage (IndexedDB primary, localStorage fallback) ----------------
+const DB_NAME = "batkol_virtual_v1";
+const Store = {
+  db: null,
+  mode: "memory",
+  async init() {
+    if (location.protocol === "file:") {
+      this.mode = this._lsWorks() ? "localStorage (file:// — no offline audio cache)" : "memory";
+    }
+    try {
+      this.db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
+          if (!d.objectStoreNames.contains("manifests")) d.createObjectStore("manifests", { keyPath: "id" });
+          if (!d.objectStoreNames.contains("blobs")) d.createObjectStore("blobs");
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      this.mode = location.protocol === "file:"
+        ? "IndexedDB (file:// — fragile on Android content://; use serve.py or HTTPS PWA)"
+        : `IndexedDB (${location.origin})`;
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(() => {});
+      }
+    } catch (e) {
+      this.db = null;
+      this.mode = this._lsWorks() ? "localStorage fallback (IndexedDB blocked)" : "memory only (storage blocked)";
+    }
+    $("#storageHint").textContent = `State storage: ${this.mode}. Cookies are NOT used (blocked on file:// & 4 KB limit).`;
+  },
+  _lsWorks() {
+    try { localStorage.setItem("_bk_t", "1"); localStorage.removeItem("_bk_t"); return true; } catch { return false; }
+  },
+  async _tx(store, mode, fn) {
+    if (!this.db) return null;
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(store, mode);
+      const req = fn(tx.objectStore(store));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  },
+  async getKV(k, fallback = null) {
+    if (this.db) {
+      const v = await this._tx("kv", "readonly", s => s.get(k)).catch(() => undefined);
+      if (v !== undefined) return v;
+    }
+    try {
+      const raw = localStorage.getItem("batkol_vp:" + k);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch { return fallback; }
+  },
+  async setKV(k, v) {
+    try { localStorage.setItem("batkol_vp:" + k, JSON.stringify(v)); } catch {}
+    if (this.db) await this._tx("kv", "readwrite", s => s.put(v, k)).catch(() => {});
+  },
+  async saveManifest(m) {
+    if (this.db) await this._tx("manifests", "readwrite", s => s.put(m)).catch(() => {});
+  },
+  async listManifests() {
+    if (!this.db) return [];
+    return (await this._tx("manifests", "readonly", s => s.getAll()).catch(() => [])) || [];
+  },
+  async saveBlob(filename, blob) {
+    if (this.db) await this._tx("blobs", "readwrite", s => s.put(blob, filename)).catch(() => {});
+  },
+  async getBlob(filename) {
+    if (!this.db) return null;
+    return (await this._tx("blobs", "readonly", s => s.get(filename)).catch(() => null)) || null;
+  },
+  async clearCache() {
+    if (this.db) {
+      await this._tx("manifests", "readwrite", s => s.clear()).catch(() => {});
+      await this._tx("blobs", "readwrite", s => s.clear()).catch(() => {});
+    }
+  },
+  async deleteManifest(id) {
+    if (!this.db) return;
+    await this._tx("manifests", "readwrite", s => s.delete(id)).catch(() => {});
+    // Garbage-collect audio blobs no longer referenced by any cached manifest
+    const remaining = await this.listManifests();
+    const keep = new Set();
+    for (const m of remaining) {
+      for (const info of Object.values(m.sources || {})) {
+        if (info && info.file) keep.add(info.file);
+      }
+    }
+    const blobKeys = (await this._tx("blobs", "readonly", s => s.getAllKeys()).catch(() => [])) || [];
+    for (const bk of blobKeys) {
+      if (!keep.has(bk)) {
+        await this._tx("blobs", "readwrite", s => s.delete(bk)).catch(() => {});
+        delete state.loadedBlobs[bk];
+      }
+    }
+  },
+  async updateStorageHint(swStatus = "") {
+    let extra = "";
+    if (navigator.storage && navigator.storage.estimate) {
+      try {
+        const est = await navigator.storage.estimate();
+        const usedMb = ((est.usage || 0) / 1e6).toFixed(1);
+        const quotaGb = est.quota ? (est.quota / 1e9).toFixed(1) + " GB" : "?";
+        const pers = navigator.storage.persisted ? (await navigator.storage.persisted() ? "persistent" : "best-effort") : "";
+        extra = ` · ${usedMb} MB / ${quotaGb}${pers ? " (" + pers + ")" : ""}`;
+      } catch {}
+    }
+    const sw = swStatus || Store.swStatus || "";
+    $("#storageHint").textContent = `Storage: ${this.mode}${extra}${sw ? " · " + sw : ""}.`;
+  },
+  async exportAllState() {
+    const out = { v: 1, exportedAt: new Date().toISOString(), kv: {} };
+    if (this.db) {
+      const keys = await this._tx("kv", "readonly", s => s.getAllKeys()).catch(() => []);
+      for (const k of keys) out.kv[k] = await this.getKV(k);
+    } else {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("batkol_vp:")) out.kv[k.slice(10)] = JSON.parse(localStorage.getItem(k));
+      }
+    }
+    return out;
+  },
+  async importAllState(obj) {
+    if (!obj || typeof obj.kv !== "object") throw new Error("Invalid state JSON");
+    for (const [k, v] of Object.entries(obj.kv)) await this.setKV(k, v);
+  }
+};
+
+// ---------------- Zero-Copy ZIP_STORED Reader (.zip bundles) ----------------
+function guessMime(name) {
+  const n = name.toLowerCase();
+  if (n.endsWith(".opus") || n.endsWith(".ogg")) return "audio/ogg";
+  if (n.endsWith(".mp3")) return "audio/mpeg";
+  if (n.endsWith(".m4a") || n.endsWith(".m4b")) return "audio/mp4";
+  if (n.endsWith(".wav")) return "audio/wav";
+  if (n.endsWith(".json")) return "application/json";
+  return "application/octet-stream";
+}
+
+async function readStoredZip(file) {
+  const tailSize = Math.min(file.size, 65557);
+  const tailBuf = await file.slice(file.size - tailSize, file.size).arrayBuffer();
+  const tail = new DataView(tailBuf);
+  let eocd = -1;
+  for (let i = tailSize - 22; i >= 0; i--) {
+    if (tail.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error(`${file.name}: not a valid ZIP file`);
+
+  const entryCount = tail.getUint16(eocd + 10, true);
+  const cdSize = tail.getUint32(eocd + 12, true);
+  const cdOffset = tail.getUint32(eocd + 16, true);
+  const cdBuf = await file.slice(cdOffset, cdOffset + cdSize).arrayBuffer();
+  const cd = new DataView(cdBuf);
+  const dec = new TextDecoder();
+
+  const entries = [];
+  let p = 0;
+  for (let i = 0; i < entryCount && p + 46 <= cdBuf.byteLength; i++) {
+    if (cd.getUint32(p, true) !== 0x02014b50) throw new Error(`${file.name}: corrupt ZIP central directory`);
+    const method = cd.getUint16(p + 10, true);
+    const size = cd.getUint32(p + 20, true);
+    const nameLen = cd.getUint16(p + 28, true);
+    const extraLen = cd.getUint16(p + 30, true);
+    const commentLen = cd.getUint16(p + 32, true);
+    const localOff = cd.getUint32(p + 42, true);
+    const rawName = dec.decode(new Uint8Array(cdBuf, p + 46, nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+
+    if (rawName.endsWith("/")) continue;
+    if (method !== 0) throw new Error(`${file.name}: entry "${rawName}" is compressed (method ${method}); bundle must use ZIP_STORED`);
+
+    const lfhBuf = await file.slice(localOff, localOff + 30).arrayBuffer();
+    const lfh = new DataView(lfhBuf);
+    if (lfh.getUint32(0, true) !== 0x04034b50) throw new Error(`${file.name}: corrupt local header for ${rawName}`);
+    const dataOff = localOff + 30 + lfh.getUint16(26, true) + lfh.getUint16(28, true);
+    const baseName = rawName.split("/").pop();
+    entries.push({ name: baseName, size, blob: file.slice(dataOff, dataOff + size, guessMime(baseName)) });
+  }
+  return entries;
+}
+
+// ---------------- Diagnostics & Screen Wake Lock ----------------
+const Diag = {
+  clips: 0,
+  hiddenClips: 0,
+  maxOvershootMs: 0,
+  maxPauseDriftMs: 0,
+  slowSeeks: 0,
+  maxSeekMs: 0,
+  reset() {
+    this.clips = this.hiddenClips = this.maxOvershootMs = this.maxPauseDriftMs = this.slowSeeks = this.maxSeekMs = 0;
+    this.render();
+  },
+  noteSeek(ms) {
+    const r = Math.round(ms);
+    if (r > this.maxSeekMs) this.maxSeekMs = r;
+    if (r > 150) this.slowSeeks++;
+    this.render();
+  },
+  noteClipEnd(overshootMs) {
+    this.clips++;
+    if (document.visibilityState === "hidden") this.hiddenClips++;
+    const r = Math.max(0, Math.round(overshootMs));
+    if (r > this.maxOvershootMs) this.maxOvershootMs = r;
+    this.render();
+  },
+  notePauseEnd(driftMs) {
+    const r = Math.max(0, Math.round(driftMs));
+    if (r > this.maxPauseDriftMs) this.maxPauseDriftMs = r;
+    this.render();
+  },
+  render() {
+    const el = $("#diagText");
+    if (!el) return;
+    el.textContent = `Diagnostics: ${this.clips} clips (${this.hiddenClips} screen-off) · max overshoot ${this.maxOvershootMs} ms · max pause drift ${this.maxPauseDriftMs} ms · slow seeks ${this.slowSeeks}${this.maxSeekMs ? ` (max ${this.maxSeekMs} ms)` : ""}`;
+  }
+};
+
+const Wake = {
+  sentinel: null,
+  async sync() {
+    const want = state.prefs.wakeLock && state.playing;
+    if (!want) {
+      if (this.sentinel) { try { await this.sentinel.release(); } catch {} this.sentinel = null; }
+      return;
+    }
+    if (!("wakeLock" in navigator) || this.sentinel) return;
+    try {
+      this.sentinel = await navigator.wakeLock.request("screen");
+      this.sentinel.addEventListener("release", () => { this.sentinel = null; });
+    } catch {}
+  }
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") Wake.sync();
+});
+
+// ---------------- Silent WAV data-URI keep-alive (keeps Android MediaSession alive in pauses) ----------------
+function makeSilentWavUrl() {
+  const sr = 8000, n = sr; // 1 s mono 8-bit PCM (tiny ~8 KB)
+  const buf = new ArrayBuffer(44 + n);
+  const dv = new DataView(buf);
+  const wr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  wr(0, "RIFF"); dv.setUint32(4, 36 + n, true); wr(8, "WAVE");
+  wr(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true);
+  wr(36, "data"); dv.setUint32(40, n, true);
+  new Uint8Array(buf, 44).fill(128); // 8-bit unsigned silence = 128
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
+// ---------------- Audio Engine (Direct native <audio> OR Web Audio Leveling/Fades/Limiter) ----------------
+const AudioEngine = {
+  ctx: null,
+  limiter: null,
+  keepAliveEl: null,
+  keepAliveNode: null,
+  channels: {}, // key -> { el, srcNode, gainNode, envNode, gainDb, objUrl, srcRef, ready }
+  leveling: true,
+  direct: true,
+
+  ensureKeepAliveEl() {
+    if (!this.keepAliveEl) {
+      this.keepAliveEl = new Audio(makeSilentWavUrl());
+      this.keepAliveEl.loop = true;
+      this.keepAliveEl.volume = 0.01;
+    }
+  },
+
+  ensureGraph() {
+    this.ensureKeepAliveEl();
+    if (this.direct) return;
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC({ latencyHint: "playback" });
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -1.5;
+      this.limiter.knee.value = 2;
+      this.limiter.ratio.value = 20;
+      this.limiter.attack.value = 0.002;
+      this.limiter.release.value = 0.05;
+      this.limiter.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+  },
+
+  _makeEl() {
+    const el = new Audio();
+    el.preload = "auto";
+    el.crossOrigin = "anonymous";
+    el.preservesPitch = true;
+    if ("mozPreservesPitch" in el) el.mozPreservesPitch = true;
+    if ("webkitPreservesPitch" in el) el.webkitPreservesPitch = true;
+    return el;
+  },
+
+  ensureChannel(key) {
+    if (!this.channels[key]) {
+      this.channels[key] = { el: this._makeEl(), srcNode: null, gainNode: null, envNode: null, gainDb: 0, objUrl: null, srcRef: null, ready: false };
+    }
+    return this.channels[key];
+  },
+
+  connectChannel(key) {
+    const ch = this.channels[key];
+    if (!ch) return null;
+    if (this.direct) {
+      this.applyAllGains();
+      return ch;
+    }
+    this.ensureGraph();
+    if (ch.srcNode) return ch;
+    ch.el.volume = 1.0;
+    ch.srcNode = this.ctx.createMediaElementSource(ch.el);
+    ch.gainNode = this.ctx.createGain();
+    ch.envNode = this.ctx.createGain();
+    ch.envNode.gain.value = 0;
+    ch.srcNode.connect(ch.gainNode);
+    ch.gainNode.connect(ch.envNode);
+    ch.envNode.connect(this.limiter);
+    this.applyAllGains();
+    return ch;
+  },
+
+  applyAllGains() {
+    const chs = Object.values(this.channels);
+    if (!chs.length) return;
+    if (this.direct) {
+      const maxDb = Math.max(...chs.map(c => c.gainDb || 0));
+      for (const ch of chs) {
+        const relDb = (ch.gainDb || 0) - maxDb; // <= 0 dB: attenuate louder tracks cleanly via native .volume
+        ch.el.volume = this.leveling ? Math.max(0.05, Math.min(1.0, Math.pow(10, relDb / 20))) : 1.0;
+      }
+      return;
+    }
+    for (const ch of chs) {
+      if (!ch.gainNode || !this.ctx) continue;
+      ch.el.volume = 1.0;
+      const lin = this.leveling ? Math.pow(10, (ch.gainDb || 0) / 20) : 1.0;
+      ch.gainNode.gain.setTargetAtTime(lin, this.ctx.currentTime, 0.01);
+    }
+  },
+
+  setLeveling(on) {
+    this.leveling = on;
+    this.applyAllGains();
+  },
+
+  async setDirect(on) {
+    if (this.direct === on) return;
+    this.stopAll();
+    this.direct = on;
+    // Recreate <audio> elements cleanly because createMediaElementSource permanently binds an element
+    const prev = Object.entries(this.channels);
+    this.channels = {};
+    for (const [k, old] of prev) {
+      if (old.srcNode) { try { old.srcNode.disconnect(); } catch {} }
+      if (old.objUrl) { try { URL.revokeObjectURL(old.objUrl); } catch {} }
+      if (old.srcRef) {
+        await this.loadSource(k, old.srcRef, old.gainDb).catch(() => {});
+      }
+    }
+    this.applyAllGains();
+  },
+
+  async loadSource(key, urlOrBlob, gainDb) {
+    const ch = this.ensureChannel(key);
+    ch.el.pause();
+    if (ch.objUrl) { URL.revokeObjectURL(ch.objUrl); ch.objUrl = null; }
+    ch.srcRef = urlOrBlob;
+    ch.gainDb = gainDb || 0;
+    ch.ready = false;
+    let url = urlOrBlob;
+    if (urlOrBlob instanceof Blob) {
+      url = URL.createObjectURL(urlOrBlob);
+      ch.objUrl = url;
+    }
+    ch.el.src = url;
+    ch.el.load();
+    await new Promise((resolve, reject) => {
+      const ok = () => { cleanup(); ch.ready = true; resolve(); };
+      const err = () => { cleanup(); reject(new Error(`Could not decode audio for ${key}`)); };
+      const cleanup = () => {
+        ch.el.removeEventListener("loadedmetadata", ok);
+        ch.el.removeEventListener("error", err);
+      };
+      if (ch.el.readyState >= 1) return ok();
+      ch.el.addEventListener("loadedmetadata", ok, { once: true });
+      ch.el.addEventListener("error", err, { once: true });
+    });
+    this.applyAllGains();
+  },
+
+  startKeepAlive() {
+    this.ensureKeepAliveEl();
+    if (this.keepAliveEl.paused) this.keepAliveEl.play().catch(() => {});
+    if (this.direct) return;
+    this.ensureGraph();
+    if (!this.keepAliveNode && this.ctx) {
+      // Near-silent (-96 dB) Web Audio keep-alive keeps the audio thread warm during pauses
+      const buf = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = (i & 1 ? 1 : -1) * 1.5e-5;
+      const node = this.ctx.createBufferSource();
+      node.buffer = buf;
+      node.loop = true;
+      node.connect(this.ctx.destination);
+      node.start();
+      this.keepAliveNode = node;
+    }
+  },
+
+  stopKeepAlive() {
+    if (this.keepAliveEl && !this.keepAliveEl.paused) this.keepAliveEl.pause();
+    if (this.keepAliveNode) {
+      try { this.keepAliveNode.stop(); } catch {}
+      this.keepAliveNode.disconnect();
+      this.keepAliveNode = null;
+    }
+  },
+
+  stopAll() {
+    for (const ch of Object.values(this.channels)) {
+      ch.el.pause();
+      if (ch.envNode && this.ctx) {
+        const t = this.ctx.currentTime;
+        ch.envNode.gain.cancelScheduledValues(t);
+        ch.envNode.gain.setValueAtTime(0, t);
+      }
+    }
+    this.stopKeepAlive();
+  },
+
+  preseek(key, t) {
+    const ch = this.channels[key];
+    if (!ch || !ch.ready || !ch.el.paused) return;
+    if (Math.abs(ch.el.currentTime - t) > 0.04) {
+      try { ch.el.currentTime = Math.max(0, t); } catch {}
+    }
+  },
+
+  async seekTo(el, target) {
+    target = Math.max(0, target);
+    if (Math.abs(el.currentTime - target) <= 0.025 && el.readyState >= 2) return;
+    await new Promise(resolve => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; clearTimeout(to); el.removeEventListener("seeked", fin); resolve(); } };
+      const to = setTimeout(fin, 700);
+      el.addEventListener("seeked", fin, { once: true });
+      el.currentTime = target;
+    });
+  }
+};
+
+// ---------------- Interleaved Presets & Timeline Helpers ----------------
+const BLOCK_SPEEDS = [0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 1.0, 1.1, 1.25];
+const PRESETS = {
+  nl_en_nl: [{ lang: "nl", speed: 0.8 }, { lang: "en", speed: 1.0 }, { lang: "nl", speed: 1.0 }],
+  nl_en:    [{ lang: "nl", speed: 0.8 }, { lang: "en", speed: 1.0 }],
+  en_nl:    [{ lang: "en", speed: 1.0 }, { lang: "nl", speed: 1.0 }],
+  nl_nl:    [{ lang: "nl", speed: 0.8 }, { lang: "nl", speed: 1.0 }],
+  nl_only:  [{ lang: "nl", speed: 1.0 }]
+};
+const cloneBlocks = arr => arr.map(b => ({ lang: b.lang === "en" ? "en" : "nl", speed: +b.speed || 1.0 }));
+
+function normalizePrefs(saved) {
+  const base = {
+    preset: "nl_en_nl",
+    blocks: cloneBlocks(PRESETS.nl_en_nl),
+    customBlocks: cloneBlocks(PRESETS.nl_en_nl),
+    gap: 1.0,
+    pauseScale: 1.0,
+    lessonSlow: 0.8,
+    textMode: "all",
+    leveling: true,
+    directAudio: true,
+    wakeLock: false
+  };
+  if (!saved || typeof saved !== "object") return base;
+  Object.assign(base, saved);
+  // Migrate legacy { pattern: ["nl1","en","nl2"], speeds: { nl1, en, nl2 } }
+  if (!Array.isArray(saved.blocks) || !saved.blocks.length) {
+    if (Array.isArray(saved.pattern) && saved.pattern.length) {
+      const sp = saved.speeds || {};
+      const mapLegacy = { "nl1,en,nl2": "nl_en_nl", "nl1,en": "nl_en", "en,nl2": "en_nl", "nl1,nl2": "nl_nl", "nl2": "nl_only" };
+      base.preset = mapLegacy[saved.pattern.join(",")] || "custom";
+      base.blocks = saved.pattern.map(role => ({
+        lang: role === "en" ? "en" : "nl",
+        speed: +(sp[role] ?? (role === "nl1" ? 0.8 : 1.0))
+      }));
+    } else {
+      base.blocks = cloneBlocks(PRESETS[base.preset] || PRESETS.nl_en_nl);
+    }
+  } else {
+    base.blocks = cloneBlocks(saved.blocks);
+  }
+  if (!Array.isArray(saved.customBlocks) || !saved.customBlocks.length) {
+    base.customBlocks = cloneBlocks(base.blocks);
+  } else {
+    base.customBlocks = cloneBlocks(saved.customBlocks);
+  }
+  if (base.preset !== "custom" && !PRESETS[base.preset]) base.preset = "custom";
+  delete base.pattern;
+  delete base.speeds;
+  return base;
+}
+
+function formatTime(sec, forceHours = false) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0 || forceHours) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+// ---------------- App State ----------------
+const state = {
+  manifest: null,
+  baseUrl: "",
+  loadedBlobs: {},     // filename -> Blob (in-memory for current session)
+  playing: false,
+  runId: 0,
+  idx: 0,              // current unit (interleaved) or step (lesson)
+  subIdx: 0,           // current sub-play block index inside an interleaved unit
+  inPause: false,
+  skipPauseFn: null,
+  loopUnit: false,
+  scrubbing: false,
+  holdScroll: 0,
+  marks: {},           // idx -> true (hard/bookmarked)
+  rows: [],
+  timeline: { total: 0, entries: [], map: new Map() },
+  lastPosSync: 0,
+  prefs: normalizePrefs(null)
+};
+
+function computeTimeline() {
+  const m = state.manifest;
+  const entries = [], map = new Map();
+  let t = 0;
+  if (m && m.kind === "interleaved") {
+    const blocks = state.prefs.blocks;
+    const gap = state.prefs.gap;
+    for (let i = 0; i < m.units.length; i++) {
+      const u = m.units[i];
+      for (let b = 0; b < blocks.length; b++) {
+        const blk = blocks[b];
+        const [s, e] = blk.lang === "en" ? u.en : u.nl;
+        const dur = Math.max(0.05, (e - s) / blk.speed);
+        const entry = { idx: i, subIdx: b, start: t, dur, pause: gap };
+        map.set(`${i}:${b}`, entries.length);
+        entries.push(entry);
+        t += dur + gap;
+      }
+    }
+  } else if (m && m.kind === "lesson") {
+    for (let i = 0; i < m.steps.length; i++) {
+      const clip = buildLessonClip(m.steps[i]);
+      const dur = Math.max(0.05, (clip.e - clip.s) / clip.speed);
+      const entry = { idx: i, subIdx: 0, start: t, dur, pause: clip.pause };
+      map.set(`${i}:0`, entries.length);
+      entries.push(entry);
+      t += dur + clip.pause;
+    }
+  }
+  state.timeline = { total: t, entries, map };
+  const sc = $("#scrubber");
+  sc.max = t.toFixed(1);
+  sc.disabled = !m || t <= 0 || $("#btnPlay").disabled;
+  updateScrubber(currentSlotStart());
+}
+
+function currentSlotEntry(idx = state.idx, subIdx = state.subIdx) {
+  const k = state.manifest?.kind === "interleaved" ? `${idx}:${subIdx}` : `${idx}:0`;
+  const pos = state.timeline.map.get(k);
+  return pos !== undefined ? state.timeline.entries[pos] : null;
+}
+
+function currentSlotStart() {
+  const e = currentSlotEntry();
+  return e ? e.start : 0;
+}
+
+function findEntryAt(sec) {
+  const arr = state.timeline.entries;
+  if (!arr.length) return null;
+  let lo = 0, hi = arr.length - 1, ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid].start <= sec + 0.001) { ans = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  return arr[ans];
+}
+
+function updateScrubber(virtualSec, force = false) {
+  if (state.scrubbing && !force) return;
+  const total = state.timeline.total;
+  const clamped = Math.max(0, Math.min(total, virtualSec || 0));
+  const pct = total > 0 ? (clamped / total) * 100 : 0;
+  const sc = $("#scrubber");
+  sc.value = clamped.toFixed(1);
+  sc.style.setProperty("--pct", `${pct.toFixed(2)}%`);
+  const useHours = total >= 3600;
+  $("#timeText").textContent = `${formatTime(clamped, useHours)} / ${formatTime(total, useHours)}`;
+
+  const now = performance.now();
+  if ("mediaSession" in navigator && navigator.mediaSession.setPositionState && total > 0 && (force || now - state.lastPosSync > 1000)) {
+    state.lastPosSync = now;
+    try { navigator.mediaSession.setPositionState({ duration: total, playbackRate: 1, position: clamped }); } catch {}
+  }
+}
+
+function setPhase(label, isPause = false) {
+  const pill = $("#phasePill");
+  pill.textContent = label;
+  pill.classList.toggle("pause", isPause);
+}
+
+function itemCount() {
+  if (!state.manifest) return 0;
+  return state.manifest.kind === "interleaved" ? state.manifest.units.length : state.manifest.steps.length;
+}
+
+function updateHeaderPos(previewIdx = null) {
+  const n = itemCount();
+  const i = previewIdx !== null ? previewIdx : state.idx;
+  $("#posText").textContent = n ? `${i + 1} / ${n}` : "0 / 0";
+}
+
+function updateMediaSession() {
+  if (!("mediaSession" in navigator) || !window.MediaMetadata || !state.manifest) return;
+  let line = state.manifest.title;
+  if (state.manifest.kind === "interleaved") {
+    const u = state.manifest.units[state.idx];
+    const blk = state.prefs.blocks[state.subIdx] || state.prefs.blocks[0];
+    if (u && blk) line = blk.lang === "en" ? u.en_text : u.nl_text;
+  } else {
+    const s = state.manifest.steps[state.idx];
+    if (s) line = s.text;
+  }
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: (line || "").slice(0, 140),
+    artist: state.manifest.title,
+    album: "Batkol Virtual"
+  });
+  navigator.mediaSession.playbackState = state.playing ? "playing" : "paused";
+}
+
+// ---------------- Playback Sequencing ----------------
+function buildInterleavedClip(unit, block, blockIndex) {
+  const isEn = block.lang === "en";
+  const [s, e] = isEn ? unit.en : unit.nl;
+  const speed = block.speed || 1.0;
+  const totalBlocks = state.prefs.blocks.length;
+  const tag = totalBlocks > 1 ? `${isEn ? "EN" : "NL"} (${blockIndex + 1}/${totalBlocks})` : (isEn ? "EN" : "NL");
+  return { src: isEn ? "en" : "nl", s, e, speed, fi: 0.04, fo: 0.04, pause: state.prefs.gap, label: `${tag} ${speed}×` };
+}
+
+function buildLessonClip(step) {
+  const isSlow = step.speed && step.speed < 0.99;
+  const speed = isSlow ? state.prefs.lessonSlow : (step.speed || 1.0);
+  const pause = Math.round((step.pause || 0) * state.prefs.pauseScale * 100) / 100;
+  const label = `${LABEL[step.kind] || step.kind}${speed !== 1 ? ` ${speed}×` : ""}`;
+  return { src: step.src, s: step.s, e: step.e, speed, fi: step.fi ?? 0.04, fo: step.fo ?? 0.04, pause, label };
+}
+
+function peekNextClip() {
+  const m = state.manifest;
+  if (!m) return null;
+  if (m.kind === "interleaved") {
+    const blocks = state.prefs.blocks;
+    if (state.subIdx + 1 < blocks.length) return buildInterleavedClip(m.units[state.idx], blocks[state.subIdx + 1], state.subIdx + 1);
+    const nextIdx = state.loopUnit ? state.idx : state.idx + 1;
+    if (nextIdx < m.units.length) return buildInterleavedClip(m.units[nextIdx], blocks[0], 0);
+    return null;
+  }
+  const nextIdx = state.loopUnit ? state.idx : state.idx + 1;
+  return nextIdx < m.steps.length ? buildLessonClip(m.steps[nextIdx]) : null;
+}
+
+async function playClip(clip, myRun, slotStart) {
+  const ch = AudioEngine.connectChannel(clip.src);
+  if (!ch || !ch.ready) throw new Error(`Audio source "${clip.src}" not loaded`);
+
+  const el = ch.el;
+  const useWA = !AudioEngine.direct && ch.envNode && AudioEngine.ctx;
+  const env = useWA ? ch.envNode : null;
+  const ctx = useWA ? AudioEngine.ctx : null;
+
+  if (useWA) {
+    const now0 = ctx.currentTime;
+    env.gain.cancelScheduledValues(now0);
+    env.gain.setValueAtTime(0, now0);
+  }
+
+  const seekT0 = performance.now();
+  await AudioEngine.seekTo(el, clip.s);
+  Diag.noteSeek(performance.now() - seekT0);
+  if (myRun !== state.runId) return false;
+
+  el.playbackRate = clip.speed;
+  el.preservesPitch = true;
+  if ("mozPreservesPitch" in el) el.mozPreservesPitch = true;
+  if ("webkitPreservesPitch" in el) el.webkitPreservesPitch = true;
+  await el.play();
+  if (myRun !== state.runId) { el.pause(); return false; }
+
+  // Pre-seek the idle channel for the next clip so switches are seamless
+  const nxt = peekNextClip();
+  if (nxt && nxt.src !== clip.src) AudioEngine.preseek(nxt.src, nxt.s);
+
+  const rem = Math.max(0.03, (clip.e - el.currentTime) / clip.speed);
+  if (useWA) {
+    const t0 = ctx.currentTime;
+    const fi = Math.min(clip.fi, rem * 0.3);
+    const fo = Math.min(clip.fo, rem * 0.35);
+    env.gain.cancelScheduledValues(t0);
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.linearRampToValueAtTime(1.0, t0 + fi);
+    env.gain.setValueAtTime(1.0, Math.max(t0 + fi, t0 + rem - fo));
+    env.gain.linearRampToValueAtTime(0.0001, t0 + rem);
+  }
+
+  return new Promise(resolve => {
+    let finished = false;
+    let timer = null, poll = null;
+    const finish = ok => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      el.removeEventListener("ended", onEnd);
+      const stopPos = el.currentTime;
+      if (ok) Diag.noteClipEnd((stopPos - clip.e) * 1000);
+      if (useWA) {
+        const t = ctx.currentTime;
+        env.gain.cancelScheduledValues(t);
+        env.gain.setValueAtTime(env.gain.value, t);
+        env.gain.linearRampToValueAtTime(0.0001, t + 0.008);
+        if (!ok) { el.pause(); resolve(false); return; }
+        setTimeout(() => { el.pause(); resolve(true); }, 10);
+      } else {
+        el.pause();
+        resolve(ok);
+      }
+    };
+    const onEnd = () => finish(true);
+    el.addEventListener("ended", onEnd, { once: true });
+
+    const check = () => {
+      if (myRun !== state.runId) return finish(false);
+      const pos = el.currentTime;
+      setPhase(clip.label, false);
+      updateScrubber(slotStart + Math.max(0, (pos - clip.s) / clip.speed));
+      if (pos >= clip.e - 0.02) return finish(true);
+    };
+
+    const armTimer = delaySec => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (myRun !== state.runId) return finish(false);
+        const left = (clip.e - el.currentTime) / clip.speed;
+        if (left <= 0.04 || el.ended) return finish(true);
+        if (useWA) {
+          const t = ctx.currentTime;
+          const fo = Math.min(clip.fo, left * 0.4);
+          env.gain.cancelScheduledValues(t);
+          env.gain.setValueAtTime(env.gain.value, t);
+          env.gain.linearRampToValueAtTime(1.0, t + Math.min(0.012, left * 0.2));
+          env.gain.setValueAtTime(1.0, Math.max(t + 0.012, t + left - fo));
+          env.gain.linearRampToValueAtTime(0.0001, t + left);
+        }
+        armTimer(left);
+      }, Math.max(15, delaySec * 1000));
+    };
+
+    armTimer(rem);
+    poll = setInterval(check, 50);
+  });
+}
+
+async function runPause(seconds, myRun, pauseStartVirtual) {
+  if (seconds <= 0.05) return true;
+  state.inPause = true;
+  $("#btnSkipPause").style.display = state.manifest?.kind === "lesson" ? "" : "none";
+  const start = performance.now();
+  const totalMs = seconds * 1000;
+
+  return new Promise(resolve => {
+    let done = false;
+    let skipped = false;
+    const fin = ok => {
+      if (done) return;
+      done = true;
+      clearTimeout(to);
+      clearInterval(iv);
+      state.inPause = false;
+      state.skipPauseFn = null;
+      $("#btnSkipPause").style.display = "none";
+      if (ok && !skipped) Diag.notePauseEnd((performance.now() - start) - totalMs);
+      resolve(ok);
+    };
+    state.skipPauseFn = () => { skipped = true; fin(true); };
+    const to = setTimeout(() => fin(myRun === state.runId), totalMs);
+    const iv = setInterval(() => {
+      if (myRun !== state.runId) return fin(false);
+      const elapsedSec = (performance.now() - start) / 1000;
+      const left = Math.max(0, seconds - elapsedSec);
+      setPhase(`Pause ${left.toFixed(1)}s`, true);
+      updateScrubber(pauseStartVirtual + Math.min(seconds, elapsedSec));
+    }, 80);
+  });
+}
+
+async function playLoop() {
+  const myRun = ++state.runId;
+  state.playing = true;
+  $("#btnPlay").textContent = "Pause";
+  AudioEngine.startKeepAlive();
+  Wake.sync();
+  updateMediaSession();
+
+  try {
+    while (myRun === state.runId && state.manifest) {
+      const m = state.manifest;
+      const blocks = state.prefs.blocks;
+      if (m.kind === "interleaved" && state.subIdx >= blocks.length) state.subIdx = 0;
+
+      highlightCurrent();
+      savePosition();
+      updateMediaSession();
+
+      let clip;
+      if (m.kind === "interleaved") {
+        if (state.idx >= m.units.length) break;
+        clip = buildInterleavedClip(m.units[state.idx], blocks[state.subIdx], state.subIdx);
+      } else {
+        if (state.idx >= m.steps.length) break;
+        clip = buildLessonClip(m.steps[state.idx]);
+      }
+
+      const slot = currentSlotEntry();
+      const slotStart = slot ? slot.start : 0;
+      const clipDur = slot ? slot.dur : Math.max(0.05, (clip.e - clip.s) / clip.speed);
+
+      const ok = await playClip(clip, myRun, slotStart);
+      if (!ok || myRun !== state.runId) return;
+
+      const pok = await runPause(clip.pause, myRun, slotStart + clipDur);
+      if (!pok || myRun !== state.runId) return;
+
+      // Advance
+      if (m.kind === "interleaved") {
+        if (state.subIdx + 1 < state.prefs.blocks.length) {
+          state.subIdx++;
+        } else {
+          state.subIdx = 0;
+          if (!state.loopUnit) state.idx++;
+        }
+      } else {
+        if (!state.loopUnit) state.idx++;
+      }
+    }
+    if (myRun === state.runId) {
+      pausePlayback();
+      setPhase("Finished", false);
+      updateScrubber(state.timeline.total, true);
+    }
+  } catch (err) {
+    pausePlayback();
+    $("#msg").textContent = `Playback error: ${err.message}`;
+  }
+}
+
+function pausePlayback() {
+  state.runId++;
+  state.playing = false;
+  state.inPause = false;
+  state.skipPauseFn = null;
+  $("#btnSkipPause").style.display = "none";
+  AudioEngine.stopAll();
+  Wake.sync();
+  $("#btnPlay").textContent = "Play";
+  setPhase("Paused", false);
+  savePosition();
+  updateMediaSession();
+}
+
+function jumpTo(newIdx, autoPlay = true, newSubIdx = 0) {
+  const n = itemCount();
+  if (!n) return;
+  state.idx = Math.max(0, Math.min(n - 1, newIdx));
+  state.subIdx = state.manifest?.kind === "interleaved"
+    ? Math.max(0, Math.min(state.prefs.blocks.length - 1, newSubIdx))
+    : 0;
+  highlightCurrent(true);
+  updateScrubber(currentSlotStart(), true);
+  savePosition();
+  if (autoPlay) playLoop();
+  else updateMediaSession();
+}
+
+function savePosition() {
+  if (!state.manifest) return;
+  Store.setKV(`pos:${state.manifest.id}`, { idx: state.idx, updatedAt: Date.now() });
+  Store.setKV("lastManifestId", state.manifest.id);
+}
+
+// ---------------- Rendering ----------------
+function renderList() {
+  const list = $("#list");
+  list.textContent = "";
+  state.rows = [];
+  const m = state.manifest;
+  if (!m) return;
+
+  const tm = state.prefs.textMode;
+  const items = m.kind === "interleaved" ? m.units : m.steps;
+
+  items.forEach((it, i) => {
+    const card = document.createElement("div");
+    const isFrame = m.kind === "lesson" && it.kind === "frame";
+    const isEnOnly = m.kind === "lesson" && it.lang === "en";
+    card.className = `card${isFrame ? " frame" : ""}${isEnOnly ? " en-only" : ""}`;
+
+    const idxEl = document.createElement("div");
+    idxEl.className = "idx";
+    idxEl.textContent = m.kind === "interleaved" ? `#${it.idx}` : `${i + 1}`;
+
+    const body = document.createElement("div");
+    body.className = "body";
+
+    if (m.kind === "interleaved") {
+      const nl = document.createElement("div");
+      nl.className = "nl-line" + ((tm === "hide_nl" || tm === "hide_both") ? " blurred" : "");
+      nl.textContent = it.nl_text;
+      const en = document.createElement("div");
+      en.className = "en-line" + ((tm === "hide_en" || tm === "hide_both") ? " blurred" : "");
+      en.textContent = it.en_text;
+      body.append(nl, en);
+    } else {
+      if (LABEL[it.kind]) {
+        const k = document.createElement("span");
+        k.className = "kind";
+        k.textContent = LABEL[it.kind] + (it.item ? ` · ${it.item}` : "");
+        body.append(k);
+      }
+      const line = document.createElement("div");
+      const hide = (tm === "hide_both") || (tm === "hide_nl" && it.lang === "nl") || (tm === "hide_en" && it.lang === "en");
+      line.className = "nl-line" + (hide ? " blurred" : "");
+      line.textContent = it.text;
+      body.append(line);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "meta-col";
+
+    const star = document.createElement("button");
+    star.className = "star-btn" + (state.marks[i] ? " marked" : "");
+    star.textContent = state.marks[i] ? "★" : "☆";
+    star.title = "Flag hard item (saved in state)";
+    star.addEventListener("click", ev => {
+      ev.stopPropagation();
+      if (state.marks[i]) delete state.marks[i]; else state.marks[i] = true;
+      star.classList.toggle("marked", !!state.marks[i]);
+      star.textContent = state.marks[i] ? "★" : "☆";
+      Store.setKV(`marks:${m.id}`, state.marks);
+    });
+    meta.append(star);
+
+    if (m.kind === "lesson" && it.pause > 1.0) {
+      const pt = document.createElement("span");
+      pt.className = "pause-tag";
+      pt.textContent = `${it.pause}s`;
+      meta.append(pt);
+    }
+
+    card.append(idxEl, body, meta);
+    card.addEventListener("click", () => {
+      if (state.prefs.textMode !== "all" && i === state.idx && !card.classList.contains("peek")) {
+        card.classList.add("peek"); // first tap on active blurred item peeks text
+        return;
+      }
+      jumpTo(i, true);
+    });
+
+    list.append(card);
+    state.rows.push(card);
+  });
+
+  highlightCurrent(true);
+}
+
+function highlightCurrent(forceScroll = false) {
+  for (let i = 0; i < state.rows.length; i++) {
+    state.rows[i].classList.toggle("cur", i === state.idx);
+    if (i !== state.idx) state.rows[i].classList.remove("peek");
+  }
+  const row = state.rows[state.idx];
+  if (row && (forceScroll || Date.now() > state.holdScroll)) {
+    row.scrollIntoView({ block: "center", behavior: forceScroll ? "auto" : "smooth" });
+  }
+  updateHeaderPos();
+}
+
+// ---------------- Manifest & Audio Loading ----------------
+async function openManifest(manifest, baseUrl = "") {
+  pausePlayback();
+  state.manifest = manifest;
+  state.baseUrl = baseUrl;
+  state.marks = (await Store.getKV(`marks:${manifest.id}`, {})) || {};
+
+  $("#title").textContent = manifest.title || manifest.id;
+  $("#interleavedCtrls").style.display = manifest.kind === "interleaved" ? "" : "none";
+  $("#lessonCtrls").style.display = manifest.kind === "lesson" ? "" : "none";
+
+  const missing = [];
+  for (const [k, info] of Object.entries(manifest.sources || {})) {
+    let sourceRef = state.loadedBlobs[info.file] || await Store.getBlob(info.file);
+    if (!sourceRef && info.url && baseUrl) {
+      sourceRef = new URL(info.url, baseUrl).href;
+    }
+    if (!sourceRef) {
+      missing.push(`${k}: ${info.file}`);
+    } else {
+      try {
+        await AudioEngine.loadSource(k, sourceRef, info.gain_db || 0);
+      } catch (e) {
+        missing.push(`${k}: ${info.file} (${e.message})`);
+      }
+    }
+  }
+
+  const ready = missing.length === 0;
+  for (const id of ["#btnPlay", "#btnPrev", "#btnNext", "#btnReplay"]) $(id).disabled = !ready;
+
+  const missEl = $("#missingFiles");
+  if (missing.length) {
+    missEl.style.display = "";
+    missEl.textContent = `Missing audio files — pick them with "Import manifest + audio files": ${missing.join(", ")}`;
+    $("#libDrawer").classList.remove("hidden");
+  } else {
+    missEl.style.display = "none";
+    $("#libDrawer").classList.add("hidden");
+  }
+
+  const saved = await Store.getKV(`pos:${manifest.id}`, null);
+  state.idx = saved && typeof saved.idx === "number" ? Math.min(saved.idx, Math.max(0, itemCount() - 1)) : 0;
+  state.subIdx = 0;
+
+  renderList();
+  computeTimeline();
+  $("#msg").textContent = ready
+    ? (saved && saved.idx > 0 ? `Resumed at #${state.idx + 1}. Tap any line to play from there.` : "")
+    : "Manifest text loaded, waiting for audio files.";
+  setPhase(ready ? "Ready" : "Need audio", false);
+  updateScrubber(currentSlotStart(), true);
+  updateMediaSession();
+}
+
+async function refreshLibraries() {
+  let serverItems = [];
+  // 1. Server catalog (when served via serve.py or static host)
+  if (location.protocol !== "file:") {
+    try {
+      const r = await fetch("index.json", { cache: "no-store" });
+      if (r.ok) {
+        const cat = await r.json();
+        serverItems = cat.items || [];
+        const box = $("#serverList");
+        box.textContent = "";
+        for (const item of serverItems) {
+          const b = document.createElement("button");
+          b.className = "lib-item";
+          b.textContent = `${item.kind === "lesson" ? "Lesson" : "Chapter"}: ${item.title}`;
+          b.addEventListener("click", async () => {
+            const mr = await fetch(item.manifest, { cache: "no-store" });
+            const m = await mr.json();
+            await openManifest(m, location.href);
+          });
+          box.append(b);
+        }
+        $("#serverSec").style.display = serverItems.length ? "" : "none";
+      }
+    } catch {}
+  }
+
+  // 2. IndexedDB cached manifests (with per-item Remove)
+  const cached = await Store.listManifests();
+  const cbox = $("#cacheList");
+  cbox.textContent = "";
+  for (const m of cached) {
+    const wrap = document.createElement("span");
+    wrap.className = "lib-item-wrap";
+    const b = document.createElement("button");
+    b.className = "lib-item";
+    b.textContent = `${m.kind === "lesson" ? "Lesson" : "Chapter"}: ${m.title || m.id}`;
+    b.addEventListener("click", () => openManifest(m, ""));
+    const del = document.createElement("button");
+    del.className = "lib-del";
+    del.textContent = "×";
+    del.title = `Remove ${m.title || m.id} from offline cache (keeps position)`;
+    del.addEventListener("click", async () => {
+      await Store.deleteManifest(m.id);
+      await refreshLibraries();
+      await Store.updateStorageHint();
+      $("#msg").textContent = `Removed "${m.title || m.id}" from offline cache.`;
+    });
+    wrap.append(b, del);
+    cbox.append(wrap);
+  }
+  $("#cacheSec").style.display = cached.length ? "" : "none";
+  await Store.updateStorageHint();
+  return { serverItems, cached };
+}
+
+// ---------------- UI Wiring & Block Builder ----------------
+function rebuildBlockArrows(box) {
+  box.querySelectorAll(".block-arrow").forEach(a => a.remove());
+  const chips = [...box.querySelectorAll(".block-chip")];
+  for (let i = 1; i < chips.length; i++) {
+    const arr = document.createElement("span");
+    arr.className = "block-arrow";
+    arr.textContent = "→";
+    box.insertBefore(arr, chips[i]);
+  }
+}
+
+function computeDropIndex(box, placeholder, clientX, clientY) {
+  const others = [...box.querySelectorAll(".block-chip")].filter(el => el !== placeholder);
+  if (!others.length) return 0;
+
+  // Group non-placeholder chips into visual rows (handles flex wrapping cleanly)
+  const items = others.map((el, idx) => ({ el, idx, rect: el.getBoundingClientRect() }));
+  const rows = [];
+  for (const it of items) {
+    const last = rows[rows.length - 1];
+    if (last && Math.abs(it.rect.top - last[0].rect.top) < Math.min(it.rect.height, last[0].rect.height) * 0.65) {
+      last.push(it);
+    } else {
+      rows.push([it]);
+    }
+  }
+
+  const firstTop = Math.min(...rows[0].map(it => it.rect.top));
+  const lastBottom = Math.max(...rows[rows.length - 1].map(it => it.rect.bottom));
+  if (clientY < firstTop - 8) return 0;
+  if (clientY > lastBottom + 8) return others.length;
+
+  // Pick visual row closest vertically to the pointer
+  let bestRow = rows[0], bestDist = Infinity;
+  for (const row of rows) {
+    const top = Math.min(...row.map(it => it.rect.top));
+    const bot = Math.max(...row.map(it => it.rect.bottom));
+    const dist = clientY < top ? top - clientY : (clientY > bot ? clientY - bot : 0);
+    if (dist < bestDist) { bestDist = dist; bestRow = row; }
+  }
+
+  // Within that row, count how many chips have their horizontal midpoint left of the pointer
+  let count = 0;
+  for (const it of bestRow) {
+    if (clientX >= it.rect.left + it.rect.width / 2) count++;
+  }
+  return bestRow[0].idx + count;
+}
+
+function renderBlocksUI() {
+  const p = state.prefs;
+  const isCustom = p.preset === "custom";
+  const box = $("#blocksList");
+  box.textContent = "";
+  $("#blockActions").style.display = isCustom ? "" : "none";
+  $("#btnCustomize").style.display = isCustom ? "none" : "";
+
+  const startDrag = (chip, fromIdx, e) => {
+    e.preventDefault();
+    const rect = chip.getBoundingClientRect();
+    const offX = e.clientX - rect.left;
+    const offY = e.clientY - rect.top;
+
+    // Floating elevated ghost (SortableJS / iOS-style)
+    const ghost = chip.cloneNode(true);
+    ghost.classList.add("block-ghost");
+    ghost.style.width = `${rect.width}px`;
+    ghost.style.height = `${rect.height}px`;
+    ghost.style.left = `${rect.left}px`;
+    ghost.style.top = `${rect.top}px`;
+    const origSel = chip.querySelector("select"), ghostSel = ghost.querySelector("select");
+    if (origSel && ghostSel) ghostSel.value = origSel.value;
+    document.body.append(ghost);
+
+    // Turn source chip into live dashed placeholder slot
+    chip.classList.add("placeholder");
+    let curSlot = fromIdx;
+
+    const placeSlot = targetSlot => {
+      const others = [...box.querySelectorAll(".block-chip")].filter(el => el !== chip);
+      if (targetSlot >= others.length) box.append(chip);
+      else box.insertBefore(chip, others[targetSlot]);
+      rebuildBlockArrows(box);
+      curSlot = targetSlot;
+    };
+
+    try { chip.setPointerCapture(e.pointerId); } catch {}
+
+    const onMove = ev => {
+      ghost.style.left = `${ev.clientX - offX}px`;
+      ghost.style.top = `${ev.clientY - offY}px`;
+      const targetSlot = computeDropIndex(box, chip, ev.clientX, ev.clientY);
+      if (targetSlot !== curSlot) placeSlot(targetSlot);
+    };
+
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      ghost.remove();
+      chip.classList.remove("placeholder");
+      if (curSlot !== fromIdx) {
+        const [item] = p.blocks.splice(fromIdx, 1);
+        p.blocks.splice(curSlot, 0, item);
+        onPatternOrBlocksChanged(true);
+      } else {
+        rebuildBlockArrows(box);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
+  p.blocks.forEach((blk, i) => {
+    const chip = document.createElement("div");
+    chip.className = `block-chip ${blk.lang}${isCustom ? " custom" : ""}`;
+    chip.dataset.idx = String(i);
+
+    if (isCustom) {
+      const handle = document.createElement("span");
+      handle.className = "block-handle";
+      handle.textContent = "⋮⋮";
+      chip.append(handle);
+
+      chip.addEventListener("pointerdown", e => {
+        if (e.target.closest("select, .block-mini")) return;
+        const onLang = !!e.target.closest(".block-lang");
+        if (!onLang) { startDrag(chip, i, e); return; }
+        // On NL/EN button: tap (< 6px) flips language; drag (>= 6px) reorders the block!
+        const sx = e.clientX, sy = e.clientY, pid = e.pointerId;
+        let dragged = false;
+        const checkMove = ev => {
+          if (Math.hypot(ev.clientX - sx, ev.clientY - sy) >= 6) {
+            dragged = true;
+            cleanup();
+            startDrag(chip, i, ev);
+          }
+        };
+        const onUp = () => {
+          cleanup();
+          if (!dragged) {
+            blk.lang = blk.lang === "nl" ? "en" : "nl";
+            onPatternOrBlocksChanged(true);
+          }
+        };
+        const cleanup = () => {
+          window.removeEventListener("pointermove", checkMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", cleanup);
+        };
+        window.addEventListener("pointermove", checkMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", cleanup);
+      });
+    }
+
+    const langBtn = document.createElement("button");
+    langBtn.type = "button";
+    langBtn.className = "block-lang";
+    langBtn.textContent = blk.lang.toUpperCase();
+    if (isCustom) {
+      langBtn.title = "Tap to switch NL / EN, or drag to reorder";
+    } else {
+      langBtn.disabled = true;
+      langBtn.style.opacity = "1";
+    }
+    chip.append(langBtn);
+
+    const sel = document.createElement("select");
+    sel.ariaLabel = `${blk.lang.toUpperCase()} block ${i + 1} speed`;
+    for (const v of BLOCK_SPEEDS) {
+      const opt = document.createElement("option");
+      opt.value = String(v);
+      opt.textContent = `${v}×`;
+      sel.append(opt);
+    }
+    if (!BLOCK_SPEEDS.includes(blk.speed)) {
+      const opt = document.createElement("option");
+      opt.value = String(blk.speed);
+      opt.textContent = `${blk.speed}×`;
+      sel.append(opt);
+    }
+    sel.value = String(blk.speed);
+    sel.addEventListener("change", () => {
+      blk.speed = +sel.value;
+      onPatternOrBlocksChanged(false);
+    });
+    chip.append(sel);
+
+    if (isCustom) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "block-mini";
+      del.textContent = "×";
+      del.title = "Delete block";
+      del.disabled = p.blocks.length <= 1;
+      del.addEventListener("click", () => {
+        if (p.blocks.length <= 1) return;
+        p.blocks.splice(i, 1);
+        onPatternOrBlocksChanged(true);
+      });
+      chip.append(del);
+    }
+
+    box.append(chip);
+  });
+
+  rebuildBlockArrows(box);
+}
+
+function onPatternOrBlocksChanged(restartIfPlaying = true) {
+  const p = state.prefs;
+  if (p.preset === "custom") p.customBlocks = cloneBlocks(p.blocks);
+  if (state.subIdx >= p.blocks.length) state.subIdx = 0;
+  renderBlocksUI();
+  computeTimeline();
+  savePrefs();
+  if (restartIfPlaying && state.playing && state.manifest?.kind === "interleaved") {
+    state.subIdx = 0;
+    playLoop();
+  }
+}
+
+function syncControlsFromPrefs() {
+  const p = state.prefs;
+  $("#selPattern").value = p.preset;
+  $("#selGap").value = String(p.gap);
+  $("#selPauseScale").value = String(p.pauseScale);
+  $("#selLessonSlow").value = String(p.lessonSlow);
+  $("#selText").value = p.textMode;
+  $("#btnDirect").classList.toggle("on", p.directAudio !== false);
+  $("#btnDirect").textContent = `Audio: ${p.directAudio !== false ? "Direct" : "WebAudio"}`;
+  $("#btnLevel").classList.toggle("on", p.leveling);
+  $("#btnLevel").textContent = `Leveling: ${p.leveling ? "ON" : "OFF"}`;
+  $("#btnWake").classList.toggle("on", !!p.wakeLock);
+  $("#btnWake").textContent = `Wake lock: ${p.wakeLock ? "ON" : "OFF"}`;
+  AudioEngine.direct = p.directAudio !== false;
+  AudioEngine.setLeveling(p.leveling);
+  Wake.sync();
+  renderBlocksUI();
+}
+
+function savePrefs() { Store.setKV("prefs", state.prefs); }
+
+$("#btnLib").addEventListener("click", () => {
+  $("#libDrawer").classList.toggle("hidden");
+  $("#ctrlDrawer").classList.add("hidden");
+});
+$("#btnSettings").addEventListener("click", () => {
+  $("#ctrlDrawer").classList.toggle("hidden");
+  $("#libDrawer").classList.add("hidden");
+});
+$("#btnPlay").addEventListener("click", () => state.playing ? pausePlayback() : playLoop());
+$("#btnPrev").addEventListener("click", () => jumpTo(state.idx - 1, state.playing));
+$("#btnNext").addEventListener("click", () => jumpTo(state.idx + 1, state.playing));
+$("#btnReplay").addEventListener("click", () => { if (state.manifest) playLoop(); });
+$("#btnLoop").addEventListener("click", () => {
+  state.loopUnit = !state.loopUnit;
+  $("#btnLoop").classList.toggle("on", state.loopUnit);
+});
+$("#btnSkipPause").addEventListener("click", () => { if (state.skipPauseFn) state.skipPauseFn(); });
+
+$("#scrubber").addEventListener("input", e => {
+  state.scrubbing = true;
+  const val = +e.target.value;
+  const entry = findEntryAt(val);
+  updateScrubber(val, true);
+  if (entry) updateHeaderPos(entry.idx);
+});
+$("#scrubber").addEventListener("change", e => {
+  const val = +e.target.value;
+  state.scrubbing = false;
+  const entry = findEntryAt(val);
+  if (entry) jumpTo(entry.idx, state.playing, entry.subIdx);
+});
+
+$("#selPattern").addEventListener("change", e => {
+  const val = e.target.value;
+  state.prefs.preset = val;
+  if (val === "custom") {
+    state.prefs.blocks = cloneBlocks(state.prefs.customBlocks?.length ? state.prefs.customBlocks : state.prefs.blocks);
+  } else {
+    state.prefs.blocks = cloneBlocks(PRESETS[val] || PRESETS.nl_en_nl);
+  }
+  state.subIdx = 0;
+  onPatternOrBlocksChanged(true);
+});
+$("#btnCustomize").addEventListener("click", () => {
+  state.prefs.preset = "custom";
+  state.prefs.customBlocks = cloneBlocks(state.prefs.blocks);
+  $("#selPattern").value = "custom";
+  onPatternOrBlocksChanged(false);
+});
+$("#btnAddNl").addEventListener("click", () => {
+  state.prefs.preset = "custom";
+  $("#selPattern").value = "custom";
+  state.prefs.blocks.push({ lang: "nl", speed: 1.0 });
+  onPatternOrBlocksChanged(false);
+});
+$("#btnAddEn").addEventListener("click", () => {
+  state.prefs.preset = "custom";
+  $("#selPattern").value = "custom";
+  state.prefs.blocks.push({ lang: "en", speed: 1.0 });
+  onPatternOrBlocksChanged(false);
+});
+$("#selGap").addEventListener("change", e => {
+  state.prefs.gap = +e.target.value;
+  computeTimeline();
+  savePrefs();
+});
+$("#selPauseScale").addEventListener("change", e => {
+  state.prefs.pauseScale = +e.target.value;
+  computeTimeline();
+  savePrefs();
+});
+$("#selLessonSlow").addEventListener("change", e => {
+  state.prefs.lessonSlow = +e.target.value;
+  computeTimeline();
+  savePrefs();
+});
+$("#selText").addEventListener("change", e => { state.prefs.textMode = e.target.value; savePrefs(); renderList(); });
+$("#btnDirect").addEventListener("click", async () => {
+  const wasPlaying = state.playing;
+  pausePlayback();
+  state.prefs.directAudio = !(state.prefs.directAudio !== false);
+  savePrefs();
+  $("#btnDirect").classList.toggle("on", state.prefs.directAudio);
+  $("#btnDirect").textContent = `Audio: ${state.prefs.directAudio ? "Direct" : "WebAudio"}`;
+  await AudioEngine.setDirect(state.prefs.directAudio);
+  if (wasPlaying) playLoop();
+});
+$("#btnLevel").addEventListener("click", () => {
+  state.prefs.leveling = !state.prefs.leveling;
+  syncControlsFromPrefs();
+  savePrefs();
+});
+$("#btnWake").addEventListener("click", () => {
+  state.prefs.wakeLock = !state.prefs.wakeLock;
+  syncControlsFromPrefs();
+  savePrefs();
+});
+$("#btnDiagReset").addEventListener("click", () => Diag.reset());
+
+async function handleImportedFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const st = $("#importStatus");
+  st.style.display = "";
+  st.classList.remove("warn");
+  let pickedManifest = null;
+  let audioCount = 0;
+
+  try {
+    for (const f of files) {
+      const lname = f.name.toLowerCase();
+      if (lname.endsWith(".zip") || lname.endsWith(".batkol")) {
+        st.textContent = `Importing ${f.name} (${(f.size / 1e6).toFixed(1)} MB)…`;
+        const entries = await readStoredZip(f);
+        for (const ent of entries) {
+          if (ent.name.toLowerCase().endsWith(".json")) {
+            const m = JSON.parse(await ent.blob.text());
+            if (m && m.v === 1 && (m.units || m.steps)) {
+              await Store.saveManifest(m);
+              pickedManifest = m;
+            }
+          } else {
+            state.loadedBlobs[ent.name] = ent.blob;
+            await Store.saveBlob(ent.name, ent.blob);
+            audioCount++;
+          }
+        }
+      } else if (lname.endsWith(".json")) {
+        st.textContent = `Importing ${f.name}…`;
+        const m = JSON.parse(await f.text());
+        if (m && m.v === 1 && (m.units || m.steps)) {
+          await Store.saveManifest(m);
+          pickedManifest = m;
+        }
+      } else {
+        st.textContent = `Caching ${f.name} (${(f.size / 1e6).toFixed(1)} MB)…`;
+        state.loadedBlobs[f.name] = f;
+        await Store.saveBlob(f.name, f);
+        audioCount++;
+      }
+    }
+    st.textContent = `Imported ${pickedManifest ? pickedManifest.title || pickedManifest.id : "files"}${audioCount ? ` (${audioCount} audio file${audioCount > 1 ? "s" : ""} cached offline)` : ""}.`;
+    await refreshLibraries();
+    if (pickedManifest) await openManifest(pickedManifest, "");
+    else if (state.manifest) await openManifest(state.manifest, state.baseUrl);
+  } catch (err) {
+    st.classList.add("warn");
+    st.textContent = `Import failed: ${err.message}`;
+  }
+}
+
+$("#fileInput").addEventListener("change", async e => {
+  await handleImportedFiles(e.target.files);
+  e.target.value = "";
+});
+
+// Drag-and-drop import on desktop
+const libEl = $("#libDrawer");
+libEl.addEventListener("dragover", e => { e.preventDefault(); libEl.classList.add("drag-over"); });
+libEl.addEventListener("dragleave", () => libEl.classList.remove("drag-over"));
+libEl.addEventListener("drop", async e => {
+  e.preventDefault();
+  libEl.classList.remove("drag-over");
+  if (e.dataTransfer?.files?.length) await handleImportedFiles(e.dataTransfer.files);
+});
+
+$("#btnExportState").addEventListener("click", async () => {
+  const data = await Store.exportAllState();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = "batkol-virtual-state.json";
+  a.click();
+});
+$("#stateInput").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    await Store.importAllState(JSON.parse(await f.text()));
+    const savedPrefs = await Store.getKV("prefs", null);
+    if (savedPrefs) state.prefs = normalizePrefs(savedPrefs);
+    syncControlsFromPrefs();
+    computeTimeline();
+    $("#msg").textContent = "Imported saved state.";
+    if (state.manifest) await openManifest(state.manifest, state.baseUrl);
+  } catch (err) { $("#msg").textContent = `Import failed: ${err.message}`; }
+  e.target.value = "";
+});
+$("#btnClearCache").addEventListener("click", async () => {
+  await Store.clearCache();
+  state.loadedBlobs = {};
+  await refreshLibraries();
+  $("#msg").textContent = "Cleared cached manifests & audio blobs (positions/settings kept).";
+});
+
+for (const ev of ["wheel", "touchmove"]) {
+  addEventListener(ev, () => { state.holdScroll = Date.now() + 5000; }, { passive: true });
+}
+document.addEventListener("keydown", e => {
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); if (!$("#btnPlay").disabled) state.playing ? pausePlayback() : playLoop(); }
+  if (e.code === "ArrowDown") { e.preventDefault(); jumpTo(state.idx + 1, state.playing); }
+  if (e.code === "ArrowUp") { e.preventDefault(); jumpTo(state.idx - 1, state.playing); }
+  if (e.code === "ArrowRight" && state.skipPauseFn) { e.preventDefault(); state.skipPauseFn(); }
+  if (e.code === "KeyR") { e.preventDefault(); if (state.manifest) playLoop(); }
+  if (e.code === "KeyL") { e.preventDefault(); $("#btnLoop").click(); }
+});
+
+if ("mediaSession" in navigator) {
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+  set("play", () => { if (!state.playing && !$("#btnPlay").disabled) playLoop(); });
+  set("pause", () => pausePlayback());
+  set("previoustrack", () => jumpTo(state.idx - 1, state.playing));
+  set("nexttrack", () => jumpTo(state.idx + 1, state.playing));
+  set("seekbackward", () => { if (state.manifest) playLoop(); });
+  set("seekforward", () => {
+    if (state.skipPauseFn) { state.skipPauseFn(); return; }
+    if (!state.manifest) return;
+    if (state.manifest.kind === "interleaved" && state.subIdx + 1 < state.prefs.blocks.length) {
+      jumpTo(state.idx, state.playing, state.subIdx + 1);
+    } else {
+      jumpTo(state.idx + 1, state.playing, 0);
+    }
+  });
+  set("seekto", d => {
+    if (typeof d.seekTime === "number") {
+      const entry = findEntryAt(d.seekTime);
+      if (entry) jumpTo(entry.idx, state.playing, entry.subIdx);
+    }
+  });
+}
+
+// ---------------- Boot & Service Worker ----------------
+(async function boot() {
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    navigator.serviceWorker.register("./sw.js").then(() => {
+      Store.swStatus = "PWA offline ready";
+      Store.updateStorageHint();
+    }).catch(() => {
+      Store.swStatus = "SW unavailable";
+      Store.updateStorageHint();
+    });
+  } else if (location.protocol === "http:") {
+    Store.swStatus = "LAN HTTP (use HTTPS for offline PWA install)";
+  }
+  await Store.init();
+  await Store.updateStorageHint();
+  Diag.render();
+  const savedPrefs = await Store.getKV("prefs", null);
+  if (savedPrefs) state.prefs = normalizePrefs(savedPrefs);
+  syncControlsFromPrefs();
+  const { serverItems, cached } = await refreshLibraries();
+
+  const q = new URLSearchParams(location.search).get("manifest");
+  if (q && location.protocol !== "file:") {
+    try {
+      const m = await (await fetch(q, { cache: "no-store" })).json();
+      await openManifest(m, location.href);
+      return;
+    } catch {}
+  }
+  // Auto-reopen last manifest (from IndexedDB cache or server catalog)
+  const lastId = await Store.getKV("lastManifestId", null);
+  if (lastId) {
+    const hitCache = cached.find(x => x.id === lastId);
+    if (hitCache) { await openManifest(hitCache, ""); return; }
+    const hitSrv = serverItems.find(x => x.id === lastId);
+    if (hitSrv) {
+      try {
+        const m = await (await fetch(hitSrv.manifest, { cache: "no-store" })).json();
+        await openManifest(m, location.href);
+      } catch {}
+    }
+  }
+})();
+</script>
+</body>
+</html>

@@ -45,8 +45,8 @@ build uses the GPU from WSL2, `docs/asr.md`). Setup and verification: `docs/setu
 | Code, docs, lesson specs (book-token ranges, no text) | this repo | yes |
 | Inputs: audiobooks, EPUBs, Pimsleur | `gdrive:batkol/` (read-only); paths in `batkol/sources_local.py` (git-ignored; template `sources_local.example.py`) | never |
 | State: indexes, stage caches, clip bank, repaired text | `~/work`, backed up to `gdrive:batkol-out/state/` | never |
-| Audio for listening (audio files only; each MP3 carries its text) | `gdrive:batkol-out/HP/{lessons,book1,book2}/`, `gdrive:batkol-out/50l/lessons/` | never |
-| The viewer for those MP3s (`batkol/viewer.html`) | `gdrive:batkol-out/viewer.html`, once | yes |
+| Listening outputs (`.zip` bundles for interleaved chapters; tagged MP3s for lessons) | `gdrive:batkol-out/HP/{lessons,book1,book2}/`, `gdrive:batkol-out/50l/lessons/` | never |
+| Offline PWA player (`batkol/pwa/`, hosted zero-data at `https://gilan6.github.io/batkol/`) and legacy MP3 viewer (`batkol/viewer.html`) | `gh-pages` branch (`scripts/deploy_pwa.sh`); `gdrive:batkol-out/viewer.html` | yes |
 | Listening tests, with their clip lists and instructions | `gdrive:batkol-out/HP/listening/` (a subfolder per experiment) | never |
 | Their metadata: sidecar JSON, TSV, reports, READMEs | `gdrive:batkol-out/HP/meta/` and `50l/meta/`, one folder per lesson or chapter | never |
 
@@ -81,13 +81,15 @@ See `docs/flow_v2.md` for the reasons, with data.
    the first play of a new item or part is at 0.8×, pitch kept. Frames are Pimsleur's own prompts: "Hoe zegt
    u?", "Probeer te zeggen" and "Zeg" in turn for "How do you say", "Luister en herhaal" (Pimsleur lessons
    29–30, takes that passed a listening check), "Do you remember how to say" in English; a spec's
-   `"frames": "en"` keeps all three English (lessons 1–8 were built that way). The interleaved audiobook (`batkol/interleaved.py`) plays each unit
-   NL slowed to 0.8× with the pitch kept (`build.atempo`), then EN, then NL at normal speed.
-   Levels (`batkol/build.py`): every source to -18 LUFS; an utterance more than 3 dB off is pulled
-   back (by at most 6 dB); a -1 dBFS look-ahead limiter on the final mix.
-   Every MP3 (lesson, listening check, interleaved chapter) carries its timed text in its ID3 tag
-   (`batkol/subtitles.py`): the book's own words per segment, for `viewer.html` and for music players with
-   synced lyrics.
+   `"frames": "en"` keeps all three English (lessons 1–8 were built that way). The interleaved audiobook
+   (`batkol/interleaved.py`, `batkol/bundle.py`, `docs/virtual_player.md`) defaults to an uncompressed
+   `ZIP_STORED` bundle (`<name>.zip`: manifest JSON + original NL/EN `.opus`, no re-encoding, ~15 s) played
+   offline in `batkol/pwa/` (`https://gilan6.github.io/batkol/`), with full-chapter scrubbing, custom
+   speed/order blocks and text reveal; `--mp3` renders the legacy baked MP3 (NL 0.8× via `build.atempo`,
+   EN, NL). Levels (`batkol/build.py`): every source to -18 LUFS (MP3s: per-utterance trim + -1 dBFS limiter;
+   bundles: source gains in the manifest, balanced via `.volume` in Direct mode or WebAudio gain+limiter).
+   Baked MP3s (lessons, listening checks, `--mp3` chapters) carry timed text in ID3 (`batkol/subtitles.py`)
+   for `viewer.html` and synced-lyrics players.
 4. **QA:** listening verdicts (gate builds) and sampled re-transcription (measures the
    index, never gates), both in `~/work/bank/spans.jsonl` (`batkol/clipbank.py`).
 
@@ -105,13 +107,16 @@ uv run python -m batkol.edition b2ch02 nl               # audiobook vs EPUB(s): 
 uv run python -m batkol.analyze b2ch02 nl               # emissions + alignment + gap pass + index (same for en)
 # Longer chapters, so no run passes 25 min: --asr-minutes 15 (rerun until ASR is done), then
 # --stop-after emissions, then the plain run (alignment, gap pass, index).
-uv run python -m batkol.interleaved b2ch02              # leveled MP3/TSV/report from the indexes (~5 min, no ASR)
-# Per unit: NL at 0.8x (pitch kept), 1 s, EN, 1 s, NL, 1 s. --speeds 1,1,1 plays all three at normal speed
-# (first NL, EN, second NL; each 0.5-2; docs/interleaved_speed.md).
+uv run python -m batkol.interleaved b2ch02              # virtual-player .zip bundle/TSV/report (~15 s, no ASR/re-encode)
+# Default manifest plays NL 0.8x, 1 s, EN, 1 s, NL, 1 s; editable live in batkol/pwa/ (https://gilan6.github.io/batkol/).
+# Pass --mp3 for a legacy baked MP3 (~5 min); --speeds 1,1,1 changes default speeds (docs/interleaved_speed.md).
+uv run python -m batkol.bundle interleaved b2ch07       # bundle an existing build from units.json
+uv run python -m batkol.bundle serve --dir DIR --port 8765  # local Range server for batkol/pwa/
 # Every ASR run (chapters, Pimsleur, QA) uses Parakeet: whisper.cpp's parakeet-cli, PARAKEET_CLI and PARAKEET_MODEL
 # in sources_local.py (BATKOL_ASR=whisper falls back). New chapters (fetch writes ~/work/<chapter>/flow.json) also
 # snap misheard words to the book (edition, index); older ones keep their whisper transcripts, unsnapped (docs/asr.md).
-bash scripts/publish.sh HP/book2 HP/meta/book2/b2ch02 ~/work/b2ch02/interleaved/*.{mp3,tsv,md} ~/work/b2ch02/edition_*.md
+bash scripts/publish.sh HP/book2 HP/meta/book2/b2ch02 ~/work/b2ch02/interleaved/*.{zip,tsv,md} ~/work/b2ch02/edition_*.md
+bash scripts/deploy_pwa.sh                              # publish batkol/pwa/ to gh-pages (zero user data)
 uv run python -m batkol.index nl_ch01 en_ch01 pims_L01                 # (re)build indexes from caches (seconds)
 uv run python -m batkol.lesson view 7 12                                # pause chunks + book ranges for item selection
 # batkol/lessons/ch01_plan.json: DRAFT items for all of ch. 1 (A-W hand-picked; u012.* automatic and

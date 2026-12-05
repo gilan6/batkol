@@ -29,10 +29,10 @@ The same pipeline also builds lessons from learner content: 50languages, a free 
 
 ## What it makes
 
-Batkol's output is MP3 files, for any audio player, with no screen needed. The videos below
-exist only for this page: they add captions so you can follow what you hear. Each example's
-MP3 is linked under it. Every voice (narrator, cue, instruction) is leveled to the same
-loudness, so none of them is noticeably louder or quieter than the others.
+Batkol outputs **virtual-player `.zip` bundles** for interleaved chapters (manifest + original audio,
+played offline in `https://gilan6.github.io/batkol/` with synced book text and live speed/pattern controls)
+and **MP3 files** for Pimsleur-style lessons (optional `--mp3` for chapters too). Voices are leveled to the
+same loudness. The videos below exist only for this page.
 
 ### Pimsleur-style lessons
 
@@ -49,9 +49,9 @@ the Dutch narrator, your turn. Then "Listen and repeat", and the phrase built up
 
 ### Interleaved audiobook
 
-One MP3 per chapter: each sentence in Dutch, English, then Dutch again, with 1 s gaps.
-Speeds are flexible; the default [0.8, 1, 1] slows the first Dutch play, pitch kept. It trains
-listening comprehension.
+One `.zip` bundle per chapter (manifest + original audio, ~2.5× smaller than a rendered MP3; `--mp3` still
+available): default `NL (0.8×) → EN → NL` with 1 s gaps, customizable live in the offline PWA (`batkol/pwa/`,
+`docs/virtual_player.md`). It trains listening comprehension.
 
 https://github.com/user-attachments/assets/d67a66dc-70d7-4142-824a-1b0411acc359
 

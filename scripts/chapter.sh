@@ -3,8 +3,8 @@
 #   bash scripts/chapter.sh b2ch06        # then: tail -f ~/work/logs/b2ch06.log
 # Register the chapter in batkol/sources_local.py first. Resumable: rerun after any stop, cached stages
 # are skipped. Exit 3: the edition check needs a decision (see ~/work/<chapter>/edition_<lang>.md).
-# Ends with the indexes, the MP3/TSV/report and a state backup; publishing stays a separate step.
-# PY: interpreter (default: uv run python). BACKUP=0 skips the backup. INTERLEAVED_ARGS: e.g. --speeds 1,1,1
+# Ends with the indexes, the virtual-player .zip bundle/TSV/report and a state backup; publishing stays a separate step.
+# PY: interpreter (default: uv run python). BACKUP=0 skips the backup. INTERLEAVED_ARGS: e.g. --mp3 or --speeds 1,1,1
 set -uo pipefail
 ch=${1:?usage: bash scripts/chapter.sh CHAPTER}
 cd "$(dirname "$0")/.." || exit 1
@@ -54,4 +54,4 @@ if [ "${BACKUP:-1}" != 0 ]; then
 fi
 grep -a -E "^- (Units|Cuts inside speech|Units with an index risk)" "$RUN/interleaved/"*_report.md >&2
 echo "[chapter] $ch: done. Check the report, then publish, e.g.:" >&2
-echo "  bash scripts/publish.sh HP/book<N> HP/meta/book<N>/$ch $RUN/interleaved/*.{mp3,tsv,md} $RUN/edition_*.md" >&2
+echo "  bash scripts/publish.sh HP/book<N> HP/meta/book<N>/$ch $RUN/interleaved/*.{zip,tsv,md} $RUN/edition_*.md" >&2

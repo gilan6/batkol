@@ -1,14 +1,17 @@
 """Interleaved audiobook: a chapter as NL -> EN -> NL units, planned and cut from the audio indexes only.
 
-  python -m batkol.interleaved <chapter>                 # plan + render
-  python -m batkol.interleaved <chapter> --speeds 1,1,1  # every play at normal speed (the layout until 2026-11-05)
+  python -m batkol.interleaved <chapter>                 # plan + virtual-player .zip bundle (default)
+  python -m batkol.interleaved <chapter> --mp3           # legacy baked MP3 with ID3 timed text
+  python -m batkol.interleaved <chapter> --speeds 1,1,1  # default speeds in the manifest / MP3
   python -m batkol.interleaved ch01 --no-risk-merge --no-render --compare ~/work/ch01/units.json
                                                           # regression vs the verified HP1 ch. 1 build (v3)
 
 No ASR and no verification pass: word timings, pauses, cut points and risks
 come from `batkol.index` (one pass per source, `batkol.analyze`).
-Per unit: NL clip, gap, EN clip, gap, NL clip, gap. --speeds sets the speeds of the three plays (default
-0.8,1,1: the first NL play slowed with the pitch kept, `build.atempo`).
+Default output is an uncompressed ZIP_STORED bundle (`<name>.zip`: `<name>.json` + original NL/EN audio)
+played in the offline PWA (`batkol/pwa/`, live at https://gilan6.github.io/batkol/); no audio re-encoding.
+With `--mp3`, renders a leveled baked MP3 (`NL -> gap -> EN -> gap -> NL -> gap`, default speeds 0.8,1,1
+with pitch kept via `build.atempo`).
 
 Units are the LaBSE sentence groups (cached pairs.json). NL sentences without
 an EN partner join the previous unit, so every NL sentence is heard; EN
@@ -22,8 +25,9 @@ an NL cut falls where the narration departs from the text for a few words
 Merging stops at MAX_NL_S of Dutch speech per unit, except across a boundary with no pause: there a longer
 unit beats a cut through speech (HP2 ch. 6: a Howler read without a pause).
 
-Output in ~/work/<chapter>/interleaved/ (or --out): <name>.mp3, <name>.tsv, <name>_report.md, units.json.
-TSV out_start, out_en, out_nl2: where a unit's first NL, EN and second NL play start in the MP3 (s).
+Output in ~/work/<chapter>/interleaved/ (or --out): <name>.zip + <name>.json (or <name>.mp3 with --mp3),
+<name>.tsv, <name>_report.md, units.json.
+TSV out_start, out_en, out_nl2: where a unit's first NL, EN and second NL play start (s).
 """
 import argparse
 import csv
@@ -33,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import build, sources, subtitles
+from . import build, bundle, sources, subtitles
 from .index import LOW_SCORE, Index
 from .sentences import chapter_sentences
 
@@ -254,10 +258,15 @@ def report(chapter, name, units, stats, cov, left, build_stats, cmp):
     L = [f"# {name}: interleaved audiobook (NL → EN → NL), {chapter}", "",
          "Planned and cut from the audio indexes only (no re-transcription).", ""]
     if build_stats:
-        L.append(f"- MP3: `{name}.mp3`, {build_stats['seconds'] / 60:.1f} min. "
-                 f"Gain NL {build_stats['gain_nl']:+} dB, EN {build_stats['gain_en']:+} dB.")
+        if build_stats.get("kind") == "bundle":
+            L.append(f"- Bundle: `{build_stats['bundle']}` ({build_stats['size_mb']:.2f} MB, ZIP_STORED), "
+                     f"{build_stats['seconds'] / 60:.1f} min virtual. "
+                     f"Gain NL {build_stats['gain_nl']:+} dB, EN {build_stats['gain_en']:+} dB.")
+        else:
+            L.append(f"- MP3: `{name}.mp3`, {build_stats['seconds'] / 60:.1f} min. "
+                     f"Gain NL {build_stats['gain_nl']:+} dB, EN {build_stats['gain_en']:+} dB.")
         s = build_stats["speeds"]
-        L.append(f"- Speeds: first NL {s[0]:g}×, EN {s[1]:g}×, second NL {s[2]:g}× (pitch kept).")
+        L.append(f"- Default speeds: first NL {s[0]:g}×, EN {s[1]:g}×, second NL {s[2]:g}× (pitch kept).")
     L += [f"- Units: {stats['units']} (from {stats['raw_units']} sentence groups). "
           f"Merged boundaries by reason: " + (", ".join(f"{k} ×{v}" for k, v in stats["merged"].items()) or "none"),
           f"- NL sentences without EN partner, joined to the previous unit: {len(stats['nl_joined'])} {stats['nl_joined']}",
@@ -298,6 +307,21 @@ def speeds_arg(s):
     return v
 
 
+def stamp_virtual_times(units, gap_s, speeds=SPEEDS):
+    """Fill virtual out_start/out_en/out_nl2 timestamps (s) for bundle builds without rendering audio."""
+    s1, se, s2 = speeds
+    pos = 0.0
+    for u in units:
+        nl_d = u["nl_end"] - u["nl_start"]
+        en_d = u["en_end"] - u["en_start"]
+        u["out_start"] = round(pos, 3)
+        pos += nl_d / s1 + gap_s
+        u["out_en"] = round(pos, 3)
+        pos += en_d / se + gap_s
+        u["out_nl2"] = round(pos, 3)
+        pos += nl_d / s2 + gap_s
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("chapter")
@@ -307,6 +331,7 @@ def main():
                     help="speeds of the first NL, the EN and the second NL play, each 0.5-2 (default 0.8,1,1)")
     ap.add_argument("--out", help="output folder (default ~/work/<chapter>/interleaved)")
     ap.add_argument("--no-risk-merge", action="store_true")
+    ap.add_argument("--mp3", action="store_true", help="render legacy baked MP3 instead of a virtual-player .zip bundle")
     ap.add_argument("--no-render", action="store_true", help="plan, TSV and report only")
     ap.add_argument("--compare", help="units.json of an earlier build (regression)")
     a = ap.parse_args()
@@ -319,12 +344,19 @@ def main():
     units = clips(nl, en, units, nl_sents, en_sents)
     out = Path(a.out).expanduser() if a.out else WORK / a.chapter / "interleaved"
     out.mkdir(parents=True, exist_ok=True)
-    bstats = None if a.no_render else render(units, src["nl"]["local"], src["en"]["local"], out, name, a.gap, a.speeds)
+    if a.no_render:
+        bstats = None
+    elif a.mp3:
+        bstats = render(units, src["nl"]["local"], src["en"]["local"], out, name, a.gap, a.speeds)
+    else:
+        stamp_virtual_times(units, a.gap, a.speeds)
+        bstats = bundle.pack_interleaved(a.chapter, units, src["nl"]["local"], src["en"]["local"],
+                                         out, name, a.gap, a.speeds)
     cov, left = coverage(nl, units)
     cmp = compare(units, a.compare) if a.compare else None
     write_tsv(units, src, out / f"{name}.tsv")
     (out / "units.json").write_text(json.dumps(units, ensure_ascii=False, indent=1))
-    if not a.no_render:  # the MP3 carries its text (batkol.subtitles)
+    if not a.no_render and a.mp3:  # the MP3 carries its text (batkol.subtitles)
         subtitles.tag(out / f"{name}.mp3", name, "interleaved", subtitles.interleaved_segments(units))
     rep = report(a.chapter, name, units, stats, cov, left, bstats, cmp)
     (out / f"{name}_report.md").write_text(rep)
