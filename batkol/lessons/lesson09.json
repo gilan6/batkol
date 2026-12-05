@@ -1,0 +1,29 @@
+{
+ "comment": "Book-token ranges only (no book text); glosses are literal English written for the drill (fallback where an audiobook cue is given; the only cue where the audiobook English says something else). Continues lesson08 in chapter order (U31 on): U31 as lesson08 specified it; unit 32 split into U32a-U32e (multi-part items at clause breaks). First lesson with Pimsleur's Dutch prompt frames (lessons 29-30; 'remember' stays English). Tolerance lets U32e in so unit 32 is taught whole (34.0 min); the next lesson continues at unit 33.",
+ "lesson": "lesson09",
+ "day": 9,
+ "chapter": "ch01",
+ "frames": "nl",
+ "minutes": 30,
+ "tolerance_min": 4.5,
+ "items": [
+  {"id": "U31", "unit": 31, "nl_book": [643, 661], "parts": [
+   {"nl_book": [643, 650], "en_book": [642, 649], "gloss": "he drummed his fingers on the steering wheel"},
+   {"nl_book": [651, 661], "en_book": [650, 663], "gloss": "and looked at a bunch of half-wits standing right next to him"}]},
+  {"id": "U32a", "unit": 32, "nl_book": [662, 664], "en_book": [664, 668], "gloss": "they were whispering excitedly"},
+  {"id": "U32b", "unit": 32, "nl_book": [665, 679], "parts": [
+   {"nl_book": [665, 671], "gloss": "and Mr Dursley noticed to his anger"},
+   {"nl_book": [672, 679], "gloss": "that a couple of them weren't young at all"}]},
+  {"id": "U32c", "unit": 32, "nl_book": [680, 692], "parts": [
+   {"nl_book": [680, 682], "gloss": "that man there"},
+   {"nl_book": [683, 692], "gloss": "with that emerald-green cloak, he was surely older than him"}]},
+  {"id": "U32d", "unit": 32, "nl_book": [693, 710], "parts": [
+   {"nl_book": [693, 696], "en_book": [700, 703], "gloss": "the nerve of him"},
+   {"nl_book": [697, 701], "en_book": [704, 709], "gloss": "suddenly Mr Dursley realized however"},
+   {"nl_book": [702, 710], "en_book": [710, 716], "gloss": "that it was of course some idiotic stunt"}]},
+  {"id": "U32e", "unit": 32, "nl_book": [711, 724], "parts": [
+   {"nl_book": [711, 719], "gloss": "probably they were collecting money for a good cause"},
+   {"nl_book": [720, 724], "en_book": [724, 728], "gloss": "yes, that had to be it"}]}
+ ],
+ "sentences": []
+}
